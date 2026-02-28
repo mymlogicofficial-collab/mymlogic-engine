@@ -1,0 +1,529 @@
+import { useState, useRef, useEffect, useCallback } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/hooks/use-toast";
+import { useVoiceRecorder } from "../../replit_integrations/audio/useVoiceRecorder";
+import { useVoiceStream } from "../../replit_integrations/audio/useVoiceStream";
+import { ChatMessage } from "@/components/chat-message";
+import { ConversationList } from "@/components/conversation-list";
+import type { Conversation, Message } from "@shared/schema";
+import {
+  X,
+  Send,
+  Mic,
+  MicOff,
+  Image,
+  Upload,
+  Plus,
+  MessageSquare,
+  ChevronLeft,
+  Brain,
+  Maximize2,
+  Minimize2,
+  AudioLines,
+  Loader2,
+  Paperclip,
+} from "lucide-react";
+
+interface ChatWindowProps {
+  isOpen: boolean;
+  onClose: () => void;
+  conversationId: number | null;
+  onConversationChange: (id: number | null) => void;
+}
+
+interface MessageDisplay {
+  id: number;
+  role: string;
+  content: string;
+  isStreaming?: boolean;
+}
+
+export function ChatWindow({ isOpen, onClose, conversationId, onConversationChange }: ChatWindowProps) {
+  const [input, setInput] = useState("");
+  const [messages, setMessages] = useState<MessageDisplay[]>([]);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [showConversations, setShowConversations] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  const { toast } = useToast();
+  const recorder = useVoiceRecorder();
+
+  const voiceStream = useVoiceStream({
+    onUserTranscript: (text) => {
+      setMessages((prev) => {
+        const updated = [...prev];
+        const userMsg = updated.findLast((m) => m.role === "user" && m.isStreaming);
+        if (userMsg) userMsg.content = text;
+        return updated;
+      });
+    },
+    onTranscript: (chunk, full) => {
+      setMessages((prev) => {
+        const updated = [...prev];
+        const assistantMsg = updated.findLast((m) => m.role === "assistant" && m.isStreaming);
+        if (assistantMsg) {
+          assistantMsg.content = full;
+        }
+        return updated;
+      });
+    },
+    onComplete: (transcript) => {
+      setIsStreaming(false);
+      setMessages((prev) =>
+        prev.map((m) => ({ ...m, isStreaming: false }))
+      );
+      queryClient.invalidateQueries({ queryKey: ["/api/conversations", conversationId] });
+    },
+    onError: (error) => {
+      setIsStreaming(false);
+      toast({ title: "Voice Error", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const { data: conversationData, isLoading: loadingMessages } = useQuery<{
+    messages: Message[];
+  }>({
+    queryKey: ["/api/conversations", conversationId],
+    enabled: !!conversationId,
+  });
+
+  useEffect(() => {
+    if (conversationData?.messages && !isStreaming) {
+      setMessages(
+        conversationData.messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+        }))
+      );
+    }
+  }, [conversationData, isStreaming]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const createConversation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/conversations", { title: "New Chat" });
+      return res.json();
+    },
+    onSuccess: (data: Conversation) => {
+      onConversationChange(data.id);
+      setMessages([]);
+      queryClient.invalidateQueries({ queryKey: ["/api/conversations"] });
+    },
+  });
+
+  const handleSendMessage = useCallback(async () => {
+    if ((!input.trim() && !imagePreview && !audioFile) || isStreaming) return;
+
+    let activeConversationId = conversationId;
+    if (!activeConversationId) {
+      const res = await apiRequest("POST", "/api/conversations", {
+        title: input.trim().slice(0, 50) || "New Chat",
+      });
+      const conv = await res.json();
+      activeConversationId = conv.id;
+      onConversationChange(conv.id);
+      queryClient.invalidateQueries({ queryKey: ["/api/conversations"] });
+    }
+
+    if (audioFile) {
+      setIsTranscribing(true);
+      const formData = new FormData();
+      formData.append("audio", audioFile);
+
+      try {
+        const res = await fetch(`/api/conversations/${activeConversationId}/transcribe`, {
+          method: "POST",
+          body: formData,
+        });
+        const data = await res.json();
+        const messageContent = `[Audio File Analysis]\n\nTranscription: "${data.transcript}"\n\n${input.trim() ? `Additional context: ${input.trim()}` : "Please analyze this audio content."}`;
+        setAudioFile(null);
+        setIsTranscribing(false);
+        await streamChat(activeConversationId!, messageContent, null);
+      } catch {
+        setIsTranscribing(false);
+        toast({ title: "Error", description: "Failed to transcribe audio", variant: "destructive" });
+      }
+      return;
+    }
+
+    const messageContent = input.trim();
+    const messageImage = imagePreview;
+    setInput("");
+    setImagePreview(null);
+    await streamChat(activeConversationId!, messageContent, messageImage);
+  }, [input, imagePreview, audioFile, isStreaming, conversationId]);
+
+  const streamChat = async (convId: number, content: string, imageData: string | null) => {
+    const userMsg: MessageDisplay = {
+      id: Date.now(),
+      role: "user",
+      content: content || "[Image uploaded]",
+    };
+    const assistantMsg: MessageDisplay = {
+      id: Date.now() + 1,
+      role: "assistant",
+      content: "",
+      isStreaming: true,
+    };
+
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    setIsStreaming(true);
+
+    try {
+      const response = await fetch(`/api/conversations/${convId}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, imageData }),
+      });
+
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("No response body");
+
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let fullContent = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+            if (event.content) {
+              fullContent += event.content;
+              setMessages((prev) => {
+                const updated = [...prev];
+                const last = updated[updated.length - 1];
+                if (last && last.isStreaming) {
+                  last.content = fullContent;
+                }
+                return [...updated];
+              });
+            }
+            if (event.done) {
+              setMessages((prev) =>
+                prev.map((m) => ({ ...m, isStreaming: false }))
+              );
+            }
+          } catch {}
+        }
+      }
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to send message", variant: "destructive" });
+    } finally {
+      setIsStreaming(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/conversations", convId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/conversations"] });
+    }
+  };
+
+  const handleVoiceToggle = async () => {
+    if (recorder.state === "recording") {
+      setIsRecording(false);
+      const blob = await recorder.stopRecording();
+      if (blob.size > 0) {
+        let activeConvId = conversationId;
+        if (!activeConvId) {
+          const res = await apiRequest("POST", "/api/conversations", { title: "Voice Chat" });
+          const conv = await res.json();
+          activeConvId = conv.id;
+          onConversationChange(conv.id);
+          queryClient.invalidateQueries({ queryKey: ["/api/conversations"] });
+        }
+        const userMsg: MessageDisplay = { id: Date.now(), role: "user", content: "...", isStreaming: true };
+        const assistantMsg: MessageDisplay = { id: Date.now() + 1, role: "assistant", content: "", isStreaming: true };
+        setMessages((prev) => [...prev, userMsg, assistantMsg]);
+        setIsStreaming(true);
+        await voiceStream.streamVoiceResponse(
+          `/api/conversations/${activeConvId}/messages`,
+          blob
+        );
+      }
+    } else {
+      try {
+        setIsRecording(true);
+        await recorder.startRecording();
+      } catch (error) {
+        setIsRecording(false);
+        toast({ title: "Microphone Access", description: "Please allow microphone access to use voice chat.", variant: "destructive" });
+      }
+    }
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setImagePreview(reader.result as string);
+    reader.readAsDataURL(file);
+  };
+
+  const handleAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAudioFile(file);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage();
+    }
+  };
+
+  if (!isOpen) return null;
+
+  const windowClasses = isMaximized
+    ? "fixed inset-0 z-[100] flex flex-col bg-background"
+    : "fixed bottom-4 right-4 z-[100] w-[440px] h-[680px] max-h-[85vh] flex flex-col rounded-md border border-border bg-background shadow-2xl";
+
+  return (
+    <>
+      <div className="fixed inset-0 z-[99] bg-black/20 backdrop-blur-sm" onClick={onClose} data-testid="chat-backdrop" />
+      <div className={windowClasses} data-testid="chat-window">
+        <div className="flex items-center justify-between gap-1 px-4 py-3 border-b border-border bg-card/50">
+          <div className="flex items-center gap-3">
+            {showConversations && (
+              <Button size="icon" variant="ghost" onClick={() => setShowConversations(false)} data-testid="button-back-chat">
+                <ChevronLeft className="w-4 h-4" />
+              </Button>
+            )}
+            <div className="flex items-center gap-2">
+              <Brain className="w-5 h-5 text-primary" />
+              <div>
+                <h3 className="text-sm font-semibold" data-testid="text-chat-title">MYM LOGIC AI</h3>
+                <p className="text-[10px] text-muted-foreground">
+                  {isStreaming ? "Thinking..." : isRecording ? "Listening..." : "Ready"}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1">
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => setShowConversations(!showConversations)}
+              data-testid="button-conversations"
+            >
+              <MessageSquare className="w-4 h-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => {
+                createConversation.mutate();
+                setShowConversations(false);
+              }}
+              data-testid="button-new-chat"
+            >
+              <Plus className="w-4 h-4" />
+            </Button>
+            <Button size="icon" variant="ghost" onClick={() => setIsMaximized(!isMaximized)} data-testid="button-maximize">
+              {isMaximized ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </Button>
+            <Button size="icon" variant="ghost" onClick={onClose} data-testid="button-close-chat">
+              <X className="w-4 h-4" />
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex-1 flex min-h-0">
+          {showConversations ? (
+            <ConversationList
+              activeId={conversationId}
+              onSelect={(id) => {
+                onConversationChange(id);
+                setShowConversations(false);
+              }}
+            />
+          ) : (
+            <div className="flex-1 flex flex-col min-h-0">
+              <ScrollArea className="flex-1 p-4">
+                {messages.length === 0 && !loadingMessages ? (
+                  <div className="flex flex-col items-center justify-center h-full py-16 text-center">
+                    <div className="p-4 rounded-full bg-primary/10 mb-4">
+                      <Brain className="w-10 h-10 text-primary" />
+                    </div>
+                    <h4 className="text-base font-semibold mb-2" data-testid="text-empty-state">Welcome to MYM LOGIC</h4>
+                    <p className="text-sm text-muted-foreground max-w-[280px] leading-relaxed">
+                      Type a message, upload an image for analysis, record your voice, or drop an audio file for interpretation.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2 mt-6">
+                      {["Analyze an image", "Voice conversation", "Audio file analysis", "Strategic research"].map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          className="px-3 py-1.5 text-xs rounded-md border border-border text-muted-foreground hover-elevate"
+                          onClick={() => setInput(suggestion)}
+                          data-testid={`button-suggestion-${suggestion.toLowerCase().replace(/\s/g, "-")}`}
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : loadingMessages ? (
+                  <div className="space-y-4 py-4">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="flex gap-3">
+                        <Skeleton className="w-8 h-8 rounded-full flex-shrink-0" />
+                        <div className="space-y-2 flex-1">
+                          <Skeleton className="h-4 w-3/4" />
+                          <Skeleton className="h-4 w-1/2" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {messages.map((msg) => (
+                      <ChatMessage key={msg.id} message={msg} />
+                    ))}
+                    <div ref={messagesEndRef} />
+                  </div>
+                )}
+              </ScrollArea>
+
+              {(imagePreview || audioFile) && (
+                <div className="px-4 py-2 border-t border-border flex items-center gap-2 flex-wrap">
+                  {imagePreview && (
+                    <div className="relative group">
+                      <img
+                        src={imagePreview}
+                        alt="Upload preview"
+                        className="w-16 h-16 object-cover rounded-md border border-border"
+                        data-testid="img-upload-preview"
+                      />
+                      <button
+                        className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-destructive text-destructive-foreground rounded-full flex items-center justify-center text-[10px]"
+                        onClick={() => setImagePreview(null)}
+                        data-testid="button-remove-image"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                  {audioFile && (
+                    <div className="relative flex items-center gap-2 px-3 py-2 rounded-md bg-card border border-card-border">
+                      <AudioLines className="w-4 h-4 text-primary" />
+                      <span className="text-xs truncate max-w-[200px]">{audioFile.name}</span>
+                      <button
+                        className="ml-1 w-4 h-4 flex items-center justify-center"
+                        onClick={() => setAudioFile(null)}
+                        data-testid="button-remove-audio"
+                      >
+                        <X className="w-3 h-3 text-muted-foreground" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="p-3 border-t border-border">
+                <div className="flex items-end gap-2">
+                  <div className="flex gap-1">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isStreaming}
+                      data-testid="button-upload-image"
+                    >
+                      <Image className="w-4 h-4" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => audioInputRef.current?.click()}
+                      disabled={isStreaming}
+                      data-testid="button-upload-audio"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                    </Button>
+                  </div>
+                  <Textarea
+                    ref={textareaRef}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder={isRecording ? "Recording..." : "Ask anything..."}
+                    className="flex-1 resize-none min-h-[40px] max-h-[120px] text-sm border-0 focus-visible:ring-0 bg-card/50"
+                    rows={1}
+                    disabled={isStreaming || isRecording}
+                    data-testid="input-chat-message"
+                  />
+                  <div className="flex gap-1">
+                    <Button
+                      size="icon"
+                      variant={isRecording ? "destructive" : "ghost"}
+                      onClick={handleVoiceToggle}
+                      disabled={isStreaming && !isRecording}
+                      data-testid="button-voice-toggle"
+                    >
+                      {isRecording ? (
+                        <MicOff className="w-4 h-4" />
+                      ) : (
+                        <Mic className="w-4 h-4" />
+                      )}
+                    </Button>
+                    <Button
+                      size="icon"
+                      onClick={handleSendMessage}
+                      disabled={(!input.trim() && !imagePreview && !audioFile) || isStreaming}
+                      data-testid="button-send-message"
+                    >
+                      {isStreaming || isTranscribing ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleImageUpload}
+                data-testid="input-file-image"
+              />
+              <input
+                ref={audioInputRef}
+                type="file"
+                accept="audio/*,.mp3,.wav,.ogg,.webm,.m4a,.flac"
+                className="hidden"
+                onChange={handleAudioUpload}
+                data-testid="input-file-audio"
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

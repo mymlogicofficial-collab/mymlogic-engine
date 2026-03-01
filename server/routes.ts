@@ -281,7 +281,7 @@ Be thorough but structured in your analysis.`,
         }
 
         const proc = spawn(cmd, args, {
-          timeout: 30000,
+          timeout: 120000,
           env: { ...process.env, NODE_NO_WARNINGS: "1" },
         });
 
@@ -312,7 +312,7 @@ Be thorough but structured in your analysis.`,
 
       if (type === "shell") {
         const proc = spawn("bash", ["-c", command], {
-          timeout: 30000,
+          timeout: 120000,
           env: { ...process.env },
           cwd: process.cwd(),
         });

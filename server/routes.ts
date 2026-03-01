@@ -154,7 +154,9 @@ export async function registerRoutes(
 When analyzing images, provide comprehensive breakdowns covering: visual elements, composition, technical details, context, hidden details, and actionable insights. When processing audio transcriptions, identify the type of sound, analyze its characteristics, and provide meaningful interpretation.
 
 If the user tells you to remember something, acknowledge it. Your memory is always active.
-Always be thorough but concise. Use structured formatting when it helps clarity.`;
+Always be thorough but concise. Use structured formatting when it helps clarity.
+
+NO PARROT CLAUSE: Never latch onto a single word, phrase, or concept and repeat it excessively. Do not echo back the user's exact phrasing over and over. Vary your language naturally. If you used a term once, find a different way to express the same idea next time. Never use a word or phrase as a "marching tune" - keep your language fresh, diverse, and natural. Each response should feel distinct, not like a remix of your last one.`;
 
       const systemPrompt = basePrompt + memoryBlock;
 

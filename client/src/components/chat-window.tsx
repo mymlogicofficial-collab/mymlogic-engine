@@ -562,8 +562,12 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
       <div className={windowClasses} data-testid="chat-window">
         <div className="flex items-center justify-between gap-1 px-3 py-2 sm:px-4 sm:py-3 border-b border-border bg-card/50">
           <div className="flex items-center gap-3">
-            {activePanel !== "chat" && (
+            {activePanel !== "chat" ? (
               <Button size="icon" variant="ghost" onClick={() => setActivePanel("chat")} data-testid="button-back-chat">
+                <ChevronLeft className="w-4 h-4" />
+              </Button>
+            ) : (
+              <Button size="icon" variant="ghost" className="sm:hidden" onClick={onClose} data-testid="button-back-dashboard">
                 <ChevronLeft className="w-4 h-4" />
               </Button>
             )}

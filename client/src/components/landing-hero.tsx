@@ -42,6 +42,16 @@ export function LandingHero({ onOpenChat }: LandingHeroProps) {
       title: "Strategic Analysis",
       description: "Deep information analysis engine designed for strategic intelligence and research",
     },
+    {
+      icon: Zap,
+      title: "Image Generation",
+      description: "gpt-image-1 engine - generate stunning visuals from text prompts with the strongest AI model",
+    },
+    {
+      icon: Shield,
+      title: "Plug & Play Environment",
+      description: "Hot-swap AI models, voices, modules - configure your AI rig in real-time with zero downtime",
+    },
   ];
 
   return (
@@ -97,7 +107,7 @@ export function LandingHero({ onOpenChat }: LandingHeroProps) {
             </Button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-16 max-w-3xl mx-auto">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-16 max-w-4xl mx-auto">
             {features.map((feature) => (
               <div
                 key={feature.title}

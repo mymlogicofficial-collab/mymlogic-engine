@@ -10,6 +10,7 @@ import { useVoiceRecorder } from "../../replit_integrations/audio/useVoiceRecord
 import { useVoiceStream } from "../../replit_integrations/audio/useVoiceStream";
 import { ChatMessage } from "@/components/chat-message";
 import { ConversationList } from "@/components/conversation-list";
+import { AIEnvironmentPanel, DEFAULT_CONFIG, type AIEnvironmentConfig } from "@/components/ai-environment-panel";
 import type { Conversation, Message } from "@shared/schema";
 import {
   X,
@@ -17,7 +18,6 @@ import {
   Mic,
   MicOff,
   Image,
-  Upload,
   Plus,
   MessageSquare,
   ChevronLeft,
@@ -27,6 +27,8 @@ import {
   AudioLines,
   Loader2,
   Paperclip,
+  Settings,
+  Wand2,
 } from "lucide-react";
 
 interface ChatWindowProps {
@@ -41,24 +43,41 @@ interface MessageDisplay {
   role: string;
   content: string;
   isStreaming?: boolean;
+  imageData?: string;
 }
 
 export function ChatWindow({ isOpen, onClose, conversationId, onConversationChange }: ChatWindowProps) {
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<MessageDisplay[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [showConversations, setShowConversations] = useState(false);
+  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings">("chat");
   const [isMaximized, setIsMaximized] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [isGeneratingImage, setIsGeneratingImage] = useState(false);
+  const [aiConfig, setAiConfig] = useState<AIEnvironmentConfig>(() => {
+    if (typeof window !== "undefined") {
+      const stored = localStorage.getItem("mym-ai-config");
+      if (stored) {
+        try { return JSON.parse(stored); } catch {}
+      }
+    }
+    return { ...DEFAULT_CONFIG };
+  });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   const recorder = useVoiceRecorder();
+
+  const handleConfigChange = (newConfig: AIEnvironmentConfig) => {
+    setAiConfig(newConfig);
+    localStorage.setItem("mym-ai-config", JSON.stringify(newConfig));
+    toast({ title: "Configuration Applied", description: "AI environment updated successfully." });
+  };
 
   const voiceStream = useVoiceStream({
     onUserTranscript: (text) => {
@@ -79,11 +98,9 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
         return updated;
       });
     },
-    onComplete: (transcript) => {
+    onComplete: () => {
       setIsStreaming(false);
-      setMessages((prev) =>
-        prev.map((m) => ({ ...m, isStreaming: false }))
-      );
+      setMessages((prev) => prev.map((m) => ({ ...m, isStreaming: false })));
       queryClient.invalidateQueries({ queryKey: ["/api/conversations", conversationId] });
     },
     onError: (error) => {
@@ -127,21 +144,27 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
     },
   });
 
+  const ensureConversation = async (title?: string): Promise<number> => {
+    if (conversationId) return conversationId;
+    const res = await apiRequest("POST", "/api/conversations", {
+      title: title || "New Chat",
+    });
+    const conv = await res.json();
+    onConversationChange(conv.id);
+    queryClient.invalidateQueries({ queryKey: ["/api/conversations"] });
+    return conv.id;
+  };
+
   const handleSendMessage = useCallback(async () => {
     if ((!input.trim() && !imagePreview && !audioFile) || isStreaming) return;
 
-    let activeConversationId = conversationId;
-    if (!activeConversationId) {
-      const res = await apiRequest("POST", "/api/conversations", {
-        title: input.trim().slice(0, 50) || "New Chat",
-      });
-      const conv = await res.json();
-      activeConversationId = conv.id;
-      onConversationChange(conv.id);
-      queryClient.invalidateQueries({ queryKey: ["/api/conversations"] });
-    }
+    const activeConversationId = await ensureConversation(input.trim().slice(0, 50));
 
     if (audioFile) {
+      if (!aiConfig.audioTranscriptionEnabled) {
+        toast({ title: "Disabled", description: "Audio transcription is disabled in environment settings.", variant: "destructive" });
+        return;
+      }
       setIsTranscribing(true);
       const formData = new FormData();
       formData.append("audio", audioFile);
@@ -155,7 +178,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
         const messageContent = `[Audio File Analysis]\n\nTranscription: "${data.transcript}"\n\n${input.trim() ? `Additional context: ${input.trim()}` : "Please analyze this audio content."}`;
         setAudioFile(null);
         setIsTranscribing(false);
-        await streamChat(activeConversationId!, messageContent, null);
+        await streamChat(activeConversationId, messageContent, null);
       } catch {
         setIsTranscribing(false);
         toast({ title: "Error", description: "Failed to transcribe audio", variant: "destructive" });
@@ -167,8 +190,8 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
     const messageImage = imagePreview;
     setInput("");
     setImagePreview(null);
-    await streamChat(activeConversationId!, messageContent, messageImage);
-  }, [input, imagePreview, audioFile, isStreaming, conversationId]);
+    await streamChat(activeConversationId, messageContent, messageImage);
+  }, [input, imagePreview, audioFile, isStreaming, conversationId, aiConfig]);
 
   const streamChat = async (convId: number, content: string, imageData: string | null) => {
     const userMsg: MessageDisplay = {
@@ -190,7 +213,16 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
       const response = await fetch(`/api/conversations/${convId}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, imageData }),
+        body: JSON.stringify({
+          content,
+          imageData,
+          config: {
+            model: aiConfig.model,
+            maxTokens: aiConfig.maxTokens,
+            systemPrompt: aiConfig.systemPrompt,
+            streamingEnabled: aiConfig.streamingEnabled,
+          },
+        }),
       });
 
       const reader = response.body?.getReader();
@@ -224,9 +256,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
               });
             }
             if (event.done) {
-              setMessages((prev) =>
-                prev.map((m) => ({ ...m, isStreaming: false }))
-              );
+              setMessages((prev) => prev.map((m) => ({ ...m, isStreaming: false })));
             }
           } catch {}
         }
@@ -240,19 +270,79 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
     }
   };
 
+  const handleImageGeneration = async () => {
+    if (!input.trim() || isStreaming) return;
+    if (!aiConfig.imageGenEnabled) {
+      toast({ title: "Disabled", description: "Image generation is disabled in environment settings.", variant: "destructive" });
+      return;
+    }
+
+    const activeConvId = await ensureConversation("Image Generation");
+    const prompt = input.trim();
+    setInput("");
+
+    const userMsg: MessageDisplay = {
+      id: Date.now(),
+      role: "user",
+      content: `Generate image: ${prompt}`,
+    };
+    const assistantMsg: MessageDisplay = {
+      id: Date.now() + 1,
+      role: "assistant",
+      content: "Generating image...",
+      isStreaming: true,
+    };
+
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    setIsGeneratingImage(true);
+    setIsStreaming(true);
+
+    try {
+      const res = await apiRequest("POST", `/api/conversations/${activeConvId}/generate-image`, {
+        prompt,
+        size: aiConfig.imageSize,
+      });
+      const data = await res.json();
+
+      setMessages((prev) => {
+        const updated = [...prev];
+        const last = updated[updated.length - 1];
+        if (last && last.isStreaming) {
+          last.content = `Generated: "${prompt}"`;
+          last.imageData = data.imageData;
+          last.isStreaming = false;
+        }
+        return [...updated];
+      });
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to generate image", variant: "destructive" });
+      setMessages((prev) => {
+        const updated = [...prev];
+        const last = updated[updated.length - 1];
+        if (last && last.isStreaming) {
+          last.content = "Image generation failed. Please try again.";
+          last.isStreaming = false;
+        }
+        return [...updated];
+      });
+    } finally {
+      setIsGeneratingImage(false);
+      setIsStreaming(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/conversations", activeConvId] });
+    }
+  };
+
   const handleVoiceToggle = async () => {
+    if (!aiConfig.voiceChatEnabled) {
+      toast({ title: "Disabled", description: "Voice chat is disabled in environment settings.", variant: "destructive" });
+      return;
+    }
+
     if (recorder.state === "recording") {
       setIsRecording(false);
       const blob = await recorder.stopRecording();
       if (blob.size > 0) {
-        let activeConvId = conversationId;
-        if (!activeConvId) {
-          const res = await apiRequest("POST", "/api/conversations", { title: "Voice Chat" });
-          const conv = await res.json();
-          activeConvId = conv.id;
-          onConversationChange(conv.id);
-          queryClient.invalidateQueries({ queryKey: ["/api/conversations"] });
-        }
+        const activeConvId = await ensureConversation("Voice Chat");
         const userMsg: MessageDisplay = { id: Date.now(), role: "user", content: "...", isStreaming: true };
         const assistantMsg: MessageDisplay = { id: Date.now() + 1, role: "assistant", content: "", isStreaming: true };
         setMessages((prev) => [...prev, userMsg, assistantMsg]);
@@ -266,7 +356,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
       try {
         setIsRecording(true);
         await recorder.startRecording();
-      } catch (error) {
+      } catch {
         setIsRecording(false);
         toast({ title: "Microphone Access", description: "Please allow microphone access to use voice chat.", variant: "destructive" });
       }
@@ -279,12 +369,14 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
     const reader = new FileReader();
     reader.onload = () => setImagePreview(reader.result as string);
     reader.readAsDataURL(file);
+    e.target.value = "";
   };
 
   const handleAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setAudioFile(file);
+    e.target.value = "";
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -298,7 +390,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
 
   const windowClasses = isMaximized
     ? "fixed inset-0 z-[100] flex flex-col bg-background"
-    : "fixed bottom-4 right-4 z-[100] w-[440px] h-[680px] max-h-[85vh] flex flex-col rounded-md border border-border bg-background shadow-2xl";
+    : "fixed bottom-4 right-4 z-[100] w-[460px] h-[700px] max-h-[85vh] flex flex-col rounded-md border border-border bg-background shadow-2xl";
 
   return (
     <>
@@ -306,17 +398,22 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
       <div className={windowClasses} data-testid="chat-window">
         <div className="flex items-center justify-between gap-1 px-4 py-3 border-b border-border bg-card/50">
           <div className="flex items-center gap-3">
-            {showConversations && (
-              <Button size="icon" variant="ghost" onClick={() => setShowConversations(false)} data-testid="button-back-chat">
+            {activePanel !== "chat" && (
+              <Button size="icon" variant="ghost" onClick={() => setActivePanel("chat")} data-testid="button-back-chat">
                 <ChevronLeft className="w-4 h-4" />
               </Button>
             )}
             <div className="flex items-center gap-2">
-              <Brain className="w-5 h-5 text-primary" />
+              <div className="relative">
+                <Brain className="w-5 h-5 text-primary" />
+                <div className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-emerald-500 rounded-full" />
+              </div>
               <div>
-                <h3 className="text-sm font-semibold" data-testid="text-chat-title">MYM LOGIC AI</h3>
+                <h3 className="text-sm font-semibold" data-testid="text-chat-title">
+                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : "MYM LOGIC AI"}
+                </h3>
                 <p className="text-[10px] text-muted-foreground">
-                  {isStreaming ? "Thinking..." : isRecording ? "Listening..." : "Ready"}
+                  {isStreaming ? "Processing..." : isRecording ? "Listening..." : isGeneratingImage ? "Generating..." : `${aiConfig.model}`}
                 </p>
               </div>
             </div>
@@ -325,17 +422,25 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
             <Button
               size="icon"
               variant="ghost"
-              onClick={() => setShowConversations(!showConversations)}
+              onClick={() => setActivePanel(activePanel === "settings" ? "chat" : "settings")}
+              data-testid="button-settings"
+            >
+              <Settings className={`w-4 h-4 ${activePanel === "settings" ? "text-primary" : ""}`} />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => setActivePanel(activePanel === "conversations" ? "chat" : "conversations")}
               data-testid="button-conversations"
             >
-              <MessageSquare className="w-4 h-4" />
+              <MessageSquare className={`w-4 h-4 ${activePanel === "conversations" ? "text-primary" : ""}`} />
             </Button>
             <Button
               size="icon"
               variant="ghost"
               onClick={() => {
                 createConversation.mutate();
-                setShowConversations(false);
+                setActivePanel("chat");
               }}
               data-testid="button-new-chat"
             >
@@ -351,12 +456,20 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
         </div>
 
         <div className="flex-1 flex min-h-0">
-          {showConversations ? (
+          {activePanel === "settings" ? (
+            <div className="flex-1">
+              <AIEnvironmentPanel
+                config={aiConfig}
+                onConfigChange={handleConfigChange}
+                onClose={() => setActivePanel("chat")}
+              />
+            </div>
+          ) : activePanel === "conversations" ? (
             <ConversationList
               activeId={conversationId}
               onSelect={(id) => {
                 onConversationChange(id);
-                setShowConversations(false);
+                setActivePanel("chat");
               }}
             />
           ) : (
@@ -369,20 +482,34 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
                     </div>
                     <h4 className="text-base font-semibold mb-2" data-testid="text-empty-state">Welcome to MYM LOGIC</h4>
                     <p className="text-sm text-muted-foreground max-w-[280px] leading-relaxed">
-                      Type a message, upload an image for analysis, record your voice, or drop an audio file for interpretation.
+                      Type a message, upload an image for analysis, record your voice, or generate images with AI.
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-2 mt-6">
-                      {["Analyze an image", "Voice conversation", "Audio file analysis", "Strategic research"].map((suggestion) => (
+                      {[
+                        { label: "Analyze an image", icon: Image },
+                        { label: "Voice conversation", icon: Mic },
+                        { label: "Generate an image", icon: Wand2 },
+                        { label: "Strategic research", icon: Brain },
+                      ].map((suggestion) => (
                         <button
-                          key={suggestion}
-                          className="px-3 py-1.5 text-xs rounded-md border border-border text-muted-foreground hover-elevate"
-                          onClick={() => setInput(suggestion)}
-                          data-testid={`button-suggestion-${suggestion.toLowerCase().replace(/\s/g, "-")}`}
+                          key={suggestion.label}
+                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-border text-muted-foreground hover-elevate"
+                          onClick={() => setInput(suggestion.label)}
+                          data-testid={`button-suggestion-${suggestion.label.toLowerCase().replace(/\s/g, "-")}`}
                         >
-                          {suggestion}
+                          <suggestion.icon className="w-3 h-3" />
+                          {suggestion.label}
                         </button>
                       ))}
                     </div>
+                    <button
+                      className="mt-4 flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md text-primary hover-elevate"
+                      onClick={() => setActivePanel("settings")}
+                      data-testid="button-open-settings-empty"
+                    >
+                      <Settings className="w-3 h-3" />
+                      Configure AI Environment
+                    </button>
                   </div>
                 ) : loadingMessages ? (
                   <div className="space-y-4 py-4">
@@ -443,13 +570,14 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
 
               <div className="p-3 border-t border-border">
                 <div className="flex items-end gap-2">
-                  <div className="flex gap-1">
+                  <div className="flex gap-0.5">
                     <Button
                       size="icon"
                       variant="ghost"
                       onClick={() => fileInputRef.current?.click()}
                       disabled={isStreaming}
                       data-testid="button-upload-image"
+                      title="Upload image for analysis"
                     >
                       <Image className="w-4 h-4" />
                     </Button>
@@ -459,8 +587,19 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
                       onClick={() => audioInputRef.current?.click()}
                       disabled={isStreaming}
                       data-testid="button-upload-audio"
+                      title="Upload audio file"
                     >
                       <Paperclip className="w-4 h-4" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={handleImageGeneration}
+                      disabled={!input.trim() || isStreaming || !aiConfig.imageGenEnabled}
+                      data-testid="button-generate-image"
+                      title="Generate image from prompt"
+                    >
+                      <Wand2 className={`w-4 h-4 ${isGeneratingImage ? "animate-spin" : ""}`} />
                     </Button>
                   </div>
                   <Textarea
@@ -468,19 +607,20 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    placeholder={isRecording ? "Recording..." : "Ask anything..."}
+                    placeholder={isRecording ? "Recording..." : isGeneratingImage ? "Generating image..." : "Ask anything..."}
                     className="flex-1 resize-none min-h-[40px] max-h-[120px] text-sm border-0 focus-visible:ring-0 bg-card/50"
                     rows={1}
                     disabled={isStreaming || isRecording}
                     data-testid="input-chat-message"
                   />
-                  <div className="flex gap-1">
+                  <div className="flex gap-0.5">
                     <Button
                       size="icon"
                       variant={isRecording ? "destructive" : "ghost"}
                       onClick={handleVoiceToggle}
-                      disabled={isStreaming && !isRecording}
+                      disabled={(isStreaming && !isRecording) || !aiConfig.voiceChatEnabled}
                       data-testid="button-voice-toggle"
+                      title="Voice chat"
                     >
                       {isRecording ? (
                         <MicOff className="w-4 h-4" />

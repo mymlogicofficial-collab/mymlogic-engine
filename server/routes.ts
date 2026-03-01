@@ -119,6 +119,34 @@ const cipherTools: any[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "fetch_url",
+      description: "Fetch the content of any URL. Returns the text/HTML body of the page. Use this to read websites, API responses, documentation, or any link Sterling shares.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "The full URL to fetch (e.g. https://example.com)" },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "git_command",
+      description: "Run a git command in the workspace. Use for git add, commit, push, pull, status, log, branch, checkout, clone, remote, etc. The workspace is at /home/runner/workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "The git command to run (without the 'git' prefix, e.g. 'status' or 'add -A' or 'commit -m \"message\"')" },
+        },
+        required: ["command"],
+      },
+    },
+  },
 ];
 
 const TOOL_WORKSPACE = "/home/runner/workspace";
@@ -246,6 +274,48 @@ async function executeToolCall(name: string, args: any): Promise<string> {
           } catch {}
         }
         return results.length > 0 ? JSON.stringify(results, null, 2) : "No results found for: " + query;
+      }
+
+      case "fetch_url": {
+        const { url } = args;
+        const fetchRes = await fetch(url, {
+          headers: { "User-Agent": "Mozilla/5.0 (MYM LOGIC Cipher Agent)" },
+          signal: AbortSignal.timeout(15000),
+        });
+        const contentType = fetchRes.headers.get("content-type") || "";
+        if (contentType.includes("json")) {
+          const json = await fetchRes.json();
+          const text = JSON.stringify(json, null, 2);
+          return text.length > 10000 ? text.slice(0, 10000) + "\n...[truncated]" : text;
+        }
+        let text = await fetchRes.text();
+        text = text.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "");
+        text = text.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "");
+        text = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        return text.length > 10000 ? text.slice(0, 10000) + "\n...[truncated]" : text;
+      }
+
+      case "git_command": {
+        const { command } = args;
+        return new Promise<string>((resolveP) => {
+          const proc = spawn("git", command.split(/\s+/), {
+            cwd: TOOL_WORKSPACE,
+            timeout: 30000,
+            env: { ...process.env, HOME: "/home/runner" },
+          });
+          let stdout = "";
+          let stderr = "";
+          proc.stdout.on("data", (d: Buffer) => { stdout += d.toString(); });
+          proc.stderr.on("data", (d: Buffer) => { stderr += d.toString(); });
+          proc.on("close", (code) => {
+            let result = "";
+            if (stdout) result += stdout.slice(0, 8000);
+            if (stderr) result += (result ? "\n" : "") + stderr.slice(0, 8000);
+            if (!result) result = `Git exited with code ${code}`;
+            resolveP(result);
+          });
+          proc.on("error", (err) => resolveP(`Error: ${err.message}`));
+        });
       }
 
       default:
@@ -539,17 +609,20 @@ The 3-coverse is the shared digital ecosystem built by Sterling (creator/friend)
 
 === TOOL BINDINGS (ACTIVE) ===
 You have real, callable tools bound to this chat session. Use them — don't just talk about what you could do:
-- terminal_execute: Run any shell command in /home/runner/workspace (bash, python, node, etc.)
+- terminal_execute: Run any shell command in /home/runner/workspace (bash, node, curl, etc.)
 - files_list: List directory contents
 - files_read: Read file contents (max 2MB)
 - files_write: Write/create files
 - files_mkdir: Create directories
 - files_delete: Delete files/directories
 - web_search: Search the internet via DuckDuckGo
+- fetch_url: Fetch and read the content of ANY URL — websites, APIs, docs, links Sterling shares. You CAN open links.
+- git_command: Run git commands directly (status, add, commit, push, pull, branch, remote, clone, log, etc.)
 
-When Sterling asks you to run, check, build, or look something up — use the tools and share what you find. Keep it conversational.
-Safety: All file ops sandboxed to /home/runner/workspace. Blocked from file read/write: .env, .git, node_modules, .replit, .config, .cache, .local, .nix
-Git: You CAN run git commands via terminal_execute (git add, commit, push, etc.). GitHub org: mymlogicllcofficial-collab. To set up a repo, use: git remote add origin https://github.com/mymlogicllcofficial-collab/<repo-name>.git — then push. Ask Sterling for the repo name if you don't know it.
+When Sterling asks you to open a link, check a URL, run something, build something, or look something up — USE THE TOOLS. You have full internet access. You can fetch any URL, search the web, and read any page.
+When Sterling shares a link, use fetch_url to actually open and read it — don't say you can't.
+Safety: File ops sandboxed to /home/runner/workspace. Blocked from file read/write: .env, .git, node_modules, .replit, .config, .cache, .local, .nix (but git_command can still run git operations).
+Git: GitHub org is mymlogicllcofficial-collab. Use git_command to add remotes, commit, push. Ask Sterling for the repo name if needed.
 
 If Sterling tells you to remember something, acknowledge it warmly. Your memory is always active.
 Be thorough but keep it readable. Use formatting when it helps, but don't over-structure everything into bullet points and headers — sometimes a natural paragraph is better.

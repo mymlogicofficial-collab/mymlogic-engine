@@ -8,6 +8,7 @@ MYM LOGIC is Cipher Jim's personal AI-powered strategic information analytic sea
 - **Voice Communication**: Two-way vocal interaction using gpt-audio models
 - **Audio File Analysis**: Upload and interpret any audio files (speech, music, sounds)
 - **Builder Terminal**: Built-in code execution terminal - run JavaScript, Python, shell commands with Codepad
+- **Persistent Memory**: Database-backed memory bank - Jim remembers everything across all conversations
 - **Environmetrics**: Malware detection and system security scanner with AI-powered threat analysis
 - **Plug & Play AI Environment**: Hot-swap models, voices, modules, system prompts in real-time
 
@@ -21,6 +22,7 @@ MYM LOGIC is Cipher Jim's personal AI-powered strategic information analytic sea
 - `client/src/components/chat-message.tsx` - Message rendering with runnable code blocks, image lightbox
 - `client/src/components/terminal-panel.tsx` - Builder terminal with Terminal + Codepad tabs
 - `client/src/components/environmetrics-panel.tsx` - System security scanner and threat analysis dashboard
+- `client/src/components/memory-panel.tsx` - Memory Bank UI for viewing/adding/editing/deleting memories
 - `client/src/components/conversation-list.tsx` - Conversation history sidebar
 - `client/src/components/ai-environment-panel.tsx` - AI environment configuration panel
 - `client/src/components/theme-provider.tsx` - Dark/light theme provider

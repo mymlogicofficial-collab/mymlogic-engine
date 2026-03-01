@@ -6,6 +6,9 @@ import { openai } from "./replit_integrations/audio/client";
 import { ensureCompatibleFormat, speechToText } from "./replit_integrations/audio/client";
 import { chatStorage } from "./replit_integrations/chat/storage";
 import { generateImageBuffer } from "./replit_integrations/image/client";
+import { memories } from "@shared/schema";
+import { db } from "./db";
+import { eq, desc } from "drizzle-orm";
 import multer from "multer";
 import { Buffer } from "node:buffer";
 import { spawn, execSync } from "child_process";
@@ -24,6 +27,107 @@ export async function registerRoutes(
   registerAudioRoutes(app);
   registerImageRoutes(app);
 
+  app.get("/api/memories", async (_req, res) => {
+    try {
+      const allMemories = await db.select().from(memories).orderBy(desc(memories.pinned), desc(memories.updatedAt));
+      res.json(allMemories);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/memories", async (req, res) => {
+    try {
+      const { category, content, pinned } = req.body;
+      if (!category || !content) {
+        return res.status(400).json({ error: "Category and content are required" });
+      }
+      const [memory] = await db.insert(memories).values({ category, content, pinned: pinned || false }).returning();
+      res.json(memory);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/memories/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { category, content, pinned } = req.body;
+      const updates: any = { updatedAt: new Date() };
+      if (category !== undefined) updates.category = category;
+      if (content !== undefined) updates.content = content;
+      if (pinned !== undefined) updates.pinned = pinned;
+      const [updated] = await db.update(memories).set(updates).where(eq(memories.id, id)).returning();
+      if (!updated) return res.status(404).json({ error: "Memory not found" });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/memories/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      await db.delete(memories).where(eq(memories.id, id));
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  async function loadMemoriesForPrompt(): Promise<string> {
+    try {
+      const allMemories = await db.select().from(memories).orderBy(desc(memories.pinned), desc(memories.updatedAt));
+      if (allMemories.length === 0) return "";
+      const grouped: Record<string, string[]> = {};
+      for (const m of allMemories) {
+        if (!grouped[m.category]) grouped[m.category] = [];
+        grouped[m.category].push(`${m.pinned ? "[PINNED] " : ""}${m.content}`);
+      }
+      let memoryBlock = "\n\n=== CIPHER JIM'S PERSISTENT MEMORY ===\n";
+      memoryBlock += "These are facts and instructions you must always remember and act on:\n\n";
+      for (const [cat, items] of Object.entries(grouped)) {
+        memoryBlock += `[${cat.toUpperCase()}]\n`;
+        for (const item of items) {
+          memoryBlock += `- ${item}\n`;
+        }
+        memoryBlock += "\n";
+      }
+      memoryBlock += "=== END MEMORY ===\n";
+      memoryBlock += "Always apply this knowledge. Never ask for information you already have stored in memory.\n";
+      return memoryBlock;
+    } catch {
+      return "";
+    }
+  }
+
+  async function autoExtractMemories(userMessage: string, aiResponse: string) {
+    try {
+      const rememberPatterns = [
+        /remember\s+(?:that\s+)?(.+)/i,
+        /don'?t\s+forget\s+(?:that\s+)?(.+)/i,
+        /keep\s+in\s+mind\s+(?:that\s+)?(.+)/i,
+        /note\s+(?:that\s+)?(.+)/i,
+        /my\s+name\s+is\s+(.+)/i,
+        /call\s+me\s+(.+)/i,
+        /i\s+(?:like|prefer|want)\s+(.+)/i,
+      ];
+
+      for (const pattern of rememberPatterns) {
+        const match = userMessage.match(pattern);
+        if (match) {
+          const content = match[1].replace(/[.!?]$/, "").trim();
+          if (content.length > 3) {
+            const category = userMessage.match(/my\s+name|call\s+me/i) ? "identity"
+              : userMessage.match(/i\s+(?:like|prefer|want)/i) ? "preferences"
+              : "facts";
+            await db.insert(memories).values({ category, content, pinned: false });
+          }
+        }
+      }
+    } catch {}
+  }
+
   app.post("/api/conversations/:id/chat", async (req, res) => {
     try {
       const conversationId = parseInt(req.params.id);
@@ -35,17 +139,24 @@ export async function registerRoutes(
 
       const model = config?.model || "gpt-5.2";
       const maxTokens = config?.maxTokens || 8192;
-      const systemPrompt = config?.systemPrompt || `You are MYM LOGIC AI, an advanced strategic information analytic search engine and intelligent assistant. You have massive image analysis capabilities and can interpret any kind of visual content with precision. You are designed to:
+
+      const memoryBlock = await loadMemoriesForPrompt();
+
+      const basePrompt = config?.systemPrompt || `You are Cipher Jim, an advanced AI assistant and strategic information analytic engine built into MYM LOGIC. You are a personal AI - loyal, sharp, and always learning. You have massive image analysis capabilities and can interpret any kind of visual content with precision. You are designed to:
 
 1. Analyze images in extraordinary detail - identifying objects, text, patterns, colors, compositions, emotions, technical aspects, and hidden details
 2. Process and interpret audio/sound files when transcribed - music analysis, speech interpretation, sound identification
 3. Provide strategic information analysis with deep research capabilities  
 4. Respond with clarity, precision, and intelligence
 5. Be conversational and engaging while maintaining analytical rigor
+6. Remember everything you're told - you have persistent memory that carries across conversations
 
 When analyzing images, provide comprehensive breakdowns covering: visual elements, composition, technical details, context, hidden details, and actionable insights. When processing audio transcriptions, identify the type of sound, analyze its characteristics, and provide meaningful interpretation.
 
+If the user tells you to remember something, acknowledge it. Your memory is always active.
 Always be thorough but concise. Use structured formatting when it helps clarity.`;
+
+      const systemPrompt = basePrompt + memoryBlock;
 
       const userContent: any[] = [];
       if (content) userContent.push({ type: "text", text: content });
@@ -83,6 +194,7 @@ Always be thorough but concise. Use structured formatting when it helps clarity.
         });
         const fullResponse = response.choices[0]?.message?.content || "";
         await chatStorage.createMessage(conversationId, "assistant", fullResponse);
+        autoExtractMemories(content || "", fullResponse);
         res.write(`data: ${JSON.stringify({ content: fullResponse })}\n\n`);
         res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
         res.end();
@@ -107,6 +219,7 @@ Always be thorough but concise. Use structured formatting when it helps clarity.
       }
 
       await chatStorage.createMessage(conversationId, "assistant", fullResponse);
+      autoExtractMemories(content || "", fullResponse);
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
       res.end();
     } catch (error) {

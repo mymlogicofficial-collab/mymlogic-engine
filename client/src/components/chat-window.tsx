@@ -13,6 +13,7 @@ import { ConversationList } from "@/components/conversation-list";
 import { AIEnvironmentPanel, DEFAULT_CONFIG, type AIEnvironmentConfig } from "@/components/ai-environment-panel";
 import { TerminalPanel } from "@/components/terminal-panel";
 import { EnvironmetricsPanel } from "@/components/environmetrics-panel";
+import { MemoryPanel } from "@/components/memory-panel";
 import type { Conversation, Message } from "@shared/schema";
 import {
   X,
@@ -33,6 +34,7 @@ import {
   Wand2,
   Terminal,
   ShieldCheck,
+  BookOpen,
 } from "lucide-react";
 
 interface ChatWindowProps {
@@ -54,7 +56,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<MessageDisplay[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings" | "terminal" | "environmetrics">("chat");
+  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings" | "terminal" | "environmetrics" | "memory">("chat");
   const [isMaximized, setIsMaximized] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -414,7 +416,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
               </div>
               <div>
                 <h3 className="text-sm font-semibold" data-testid="text-chat-title">
-                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : activePanel === "terminal" ? "Builder Terminal" : activePanel === "environmetrics" ? "Environmetrics" : "MYM LOGIC AI"}
+                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : activePanel === "terminal" ? "Builder Terminal" : activePanel === "environmetrics" ? "Environmetrics" : activePanel === "memory" ? "Memory Bank" : "MYM LOGIC AI"}
                 </h3>
                 <p className="text-[10px] text-muted-foreground">
                   {isStreaming ? "Processing..." : isRecording ? "Listening..." : isGeneratingImage ? "Generating..." : `${aiConfig.model}`}
@@ -423,6 +425,15 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
             </div>
           </div>
           <div className="flex items-center gap-1">
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => setActivePanel(activePanel === "memory" ? "chat" : "memory")}
+              data-testid="button-memory"
+              title="Memory Bank"
+            >
+              <BookOpen className={`w-4 h-4 ${activePanel === "memory" ? "text-primary" : ""}`} />
+            </Button>
             <Button
               size="icon"
               variant="ghost"
@@ -478,7 +489,11 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
         </div>
 
         <div className="flex-1 flex min-h-0">
-          {activePanel === "environmetrics" ? (
+          {activePanel === "memory" ? (
+            <div className="flex-1">
+              <MemoryPanel />
+            </div>
+          ) : activePanel === "environmetrics" ? (
             <div className="flex-1">
               <EnvironmetricsPanel />
             </div>

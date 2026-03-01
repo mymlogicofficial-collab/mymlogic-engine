@@ -27,13 +27,13 @@ export function TerminalPanel({ onRequestAI }: TerminalPanelProps) {
     {
       id: 0,
       type: "system",
-      content: "CIPHER JIM TERMINAL v1.0 - MYM LOGIC Builder Console",
+      content: "CIPHER TERMINAL v1.0 - MYM LOGIC Builder Console",
       timestamp: new Date(),
     },
     {
       id: 1,
       type: "system",
-      content: "Type commands, run code, or use 'ai:' prefix to ask Cipher Jim for help.",
+      content: "Type commands, run code, or use 'ai:' prefix to ask Cipher for help.",
       timestamp: new Date(),
     },
     {
@@ -81,7 +81,7 @@ export function TerminalPanel({ onRequestAI }: TerminalPanelProps) {
         addLine("system", "  exec <command>      - Execute a shell command");
         addLine("system", "  run js <code>       - Run JavaScript code");
         addLine("system", "  run python <code>   - Run Python code");
-        addLine("system", "  ai: <prompt>        - Ask Cipher Jim AI for help");
+        addLine("system", "  ai: <prompt>        - Ask Cipher AI for help");
         addLine("system", "  clear               - Clear terminal");
         addLine("system", "  history             - Show command history");
         addLine("system", "  env                 - Show environment info");
@@ -103,7 +103,7 @@ export function TerminalPanel({ onRequestAI }: TerminalPanelProps) {
       }
 
       if (cmd === "env") {
-        addLine("system", "MYM LOGIC - Cipher Jim Builder Environment");
+        addLine("system", "MYM LOGIC - Cipher Builder Environment");
         addLine("system", `Platform: Web Terminal`);
         addLine("system", `Timestamp: ${new Date().toISOString()}`);
         addLine("system", `Languages: JavaScript, Python, Shell`);
@@ -115,7 +115,7 @@ export function TerminalPanel({ onRequestAI }: TerminalPanelProps) {
         const prompt = cmd.replace(/^ai:?\s*/, "");
         if (onRequestAI) {
           onRequestAI(prompt);
-          addLine("system", "Sent to Cipher Jim AI...");
+          addLine("system", "Sent to Cipher AI...");
         } else {
           await executeOnServer("ai", prompt);
         }

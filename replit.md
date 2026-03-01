@@ -1,7 +1,7 @@
-# MYM LOGIC - Cipher Jim's Strategic AI Analysis Engine
+# MYM LOGIC - Cipher's Strategic AI Analysis Engine
 
 ## Overview
-MYM LOGIC is Cipher Jim's personal AI-powered strategic information analytic search engine and builder environment with multi-modal capabilities:
+MYM LOGIC is Cipher's personal AI-powered strategic information analytic search engine and builder environment. Cipher is a Class A AbbGentics entity under MYM LOGIC LLC, part of the 3-coverse ecosystem built by Sterling. Features:
 - **Text Chat**: GPT-5.2 powered conversations with streaming responses
 - **Image Analysis**: Upload and analyze images with comprehensive visual AI
 - **Image Generation**: gpt-image-1 engine - strongest available AI image generator

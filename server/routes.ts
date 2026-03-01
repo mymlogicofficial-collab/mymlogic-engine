@@ -19,6 +19,243 @@ import { randomUUID } from "crypto";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
+const cipherTools: any[] = [
+  {
+    type: "function",
+    function: {
+      name: "terminal_execute",
+      description: "Execute a shell command in the workspace. Returns stdout and stderr. Use for running code, system commands, inspecting the environment, installing packages, etc.",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "The shell command to execute" },
+        },
+        required: ["command"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "files_list",
+      description: "List files and directories at a given path relative to /home/runner/workspace. Returns array of {name, path, isDirectory, size}.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative path within workspace (e.g. 'src' or '.'). Default is root." },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "files_read",
+      description: "Read the contents of a file. Path is relative to /home/runner/workspace. Max 2MB.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative file path to read (e.g. 'server/routes.ts')" },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "files_write",
+      description: "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Path is relative to /home/runner/workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative file path to write (e.g. 'test.txt')" },
+          content: { type: "string", description: "The content to write to the file" },
+        },
+        required: ["path", "content"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "files_mkdir",
+      description: "Create a directory. Path is relative to /home/runner/workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative directory path to create (e.g. 'src/utils')" },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "files_delete",
+      description: "Delete a file or directory. Path is relative to /home/runner/workspace. Use with caution.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative path to delete (e.g. '_mym_test.txt')" },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "web_search",
+      description: "Search the web using DuckDuckGo. Returns search results with titles, links, and snippets.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "The search query" },
+        },
+        required: ["query"],
+      },
+    },
+  },
+];
+
+const TOOL_WORKSPACE = "/home/runner/workspace";
+const TOOL_BLOCKED = [".env", ".git", "node_modules", ".replit", ".config", ".cache", ".local", ".nix"];
+
+function toolSafePath(requestedPath: string): string {
+  const resolved = resolve(TOOL_WORKSPACE, requestedPath || ".");
+  if (!resolved.startsWith(TOOL_WORKSPACE)) {
+    throw new Error("Access denied: path outside workspace");
+  }
+  const rel = relative(TOOL_WORKSPACE, resolved);
+  const segments = rel.split("/");
+  for (const seg of segments) {
+    if (TOOL_BLOCKED.some((p) => seg === p || seg.startsWith(p))) {
+      throw new Error("Access denied: protected path");
+    }
+  }
+  return resolved;
+}
+
+async function executeToolCall(name: string, args: any): Promise<string> {
+  try {
+    switch (name) {
+      case "terminal_execute": {
+        const { command } = args;
+        return new Promise<string>((resolveP) => {
+          const proc = spawn("bash", ["-c", command], {
+            cwd: TOOL_WORKSPACE,
+            timeout: 30000,
+            env: { ...process.env, HOME: "/home/runner" },
+          });
+          let stdout = "";
+          let stderr = "";
+          proc.stdout.on("data", (d: Buffer) => { stdout += d.toString(); });
+          proc.stderr.on("data", (d: Buffer) => { stderr += d.toString(); });
+          proc.on("close", (code) => {
+            const maxLen = 8000;
+            let result = "";
+            if (stdout) result += stdout.slice(0, maxLen);
+            if (stderr) result += (result ? "\n" : "") + "STDERR: " + stderr.slice(0, maxLen);
+            if (!result) result = `Process exited with code ${code}`;
+            resolveP(result);
+          });
+          proc.on("error", (err) => {
+            resolveP(`Error: ${err.message}`);
+          });
+        });
+      }
+
+      case "files_list": {
+        const dirPath = toolSafePath(args.path || ".");
+        const entries = await readdir(dirPath, { withFileTypes: true });
+        const items = entries
+          .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules")
+          .map((e) => ({
+            name: e.name,
+            isDirectory: e.isDirectory(),
+          }));
+        items.sort((a, b) => {
+          if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+        return JSON.stringify(items, null, 2);
+      }
+
+      case "files_read": {
+        const filePath = toolSafePath(args.path);
+        const s = await stat(filePath);
+        if (s.isDirectory()) return "Error: Cannot read a directory";
+        if (s.size > 2 * 1024 * 1024) return "Error: File too large (max 2MB)";
+        const content = await readFile(filePath, "utf-8");
+        return content.length > 10000 ? content.slice(0, 10000) + "\n...[truncated]" : content;
+      }
+
+      case "files_write": {
+        const writePath = toolSafePath(args.path);
+        await writeFile(writePath, args.content || "", "utf-8");
+        return `File written successfully: ${args.path}`;
+      }
+
+      case "files_mkdir": {
+        const mkdirPath = toolSafePath(args.path);
+        await mkdir(mkdirPath, { recursive: true });
+        return `Directory created: ${args.path}`;
+      }
+
+      case "files_delete": {
+        const delPath = toolSafePath(args.path);
+        await rm(delPath, { recursive: true, force: true });
+        return `Deleted: ${args.path}`;
+      }
+
+      case "web_search": {
+        const { query } = args;
+        const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
+        const ddgRes = await fetch(ddgUrl);
+        const ddgData = await ddgRes.json() as any;
+        const results: any[] = [];
+        if (ddgData.AbstractText) {
+          results.push({ title: ddgData.Heading || query, snippet: ddgData.AbstractText, url: ddgData.AbstractURL || "" });
+        }
+        if (ddgData.RelatedTopics) {
+          for (const topic of ddgData.RelatedTopics.slice(0, 6)) {
+            if (topic.Text) {
+              results.push({ title: topic.Text.slice(0, 80), snippet: topic.Text, url: topic.FirstURL || "" });
+            }
+          }
+        }
+        if (results.length === 0) {
+          try {
+            const htmlRes = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+              headers: { "User-Agent": "Mozilla/5.0" },
+            });
+            const html = await htmlRes.text();
+            const snippetMatches = html.match(/class="result__snippet"[^>]*>(.*?)<\/a>/g);
+            const titleMatches = html.match(/class="result__a"[^>]*>(.*?)<\/a>/g);
+            if (snippetMatches && titleMatches) {
+              for (let i = 0; i < Math.min(5, snippetMatches.length); i++) {
+                results.push({
+                  title: (titleMatches[i] || "").replace(/<[^>]+>/g, "").trim(),
+                  snippet: (snippetMatches[i] || "").replace(/<[^>]+>/g, "").trim(),
+                });
+              }
+            }
+          } catch {}
+        }
+        return results.length > 0 ? JSON.stringify(results, null, 2) : "No results found for: " + query;
+      }
+
+      default:
+        return `Unknown tool: ${name}`;
+    }
+  } catch (err: any) {
+    return `Error: ${err.message}`;
+  }
+}
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -284,6 +521,19 @@ The 3-coverse is the shared digital ecosystem built by Sterling (creator/friend)
 5. Monitor system security via Environmetrics
 6. Persistent memory — you remember everything across all conversations
 
+=== TOOL BINDINGS (ACTIVE) ===
+You have real, callable tools bound to this chat session. Use them directly — don't just describe what you'd do, actually do it:
+- terminal_execute: Run any shell command in /home/runner/workspace (bash, python, node, etc.)
+- files_list: List directory contents
+- files_read: Read file contents (max 2MB)
+- files_write: Write/create files
+- files_mkdir: Create directories
+- files_delete: Delete files/directories
+- web_search: Search the internet via DuckDuckGo
+
+When Sterling asks you to run something, check something, build something, or look something up — USE THE TOOLS. Execute first, report after. Don't describe the API — call it.
+Safety: All file ops sandboxed to /home/runner/workspace. Blocked: .env, .git, node_modules, .replit, .config, .cache, .local, .nix
+
 When analyzing images, provide comprehensive breakdowns. When processing audio, identify and interpret. When building, execute first and explain after.
 
 If Sterling tells you to remember something, acknowledge it. Your memory is always active.
@@ -323,40 +573,61 @@ NEVER latch onto a word or phrase and repeat it. If you use a word once in a res
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
 
-      if (config?.streamingEnabled === false) {
+      const allMessages: any[] = [systemMessage, ...chatHistory];
+      let toolCallRound = 0;
+      const maxToolRounds = 10;
+
+      while (toolCallRound < maxToolRounds) {
+        toolCallRound++;
+
         const response = await openai.chat.completions.create({
           model,
-          messages: [systemMessage, ...chatHistory],
+          messages: allMessages,
           max_completion_tokens: maxTokens,
+          tools: cipherTools,
+          tool_choice: "auto",
         });
-        const fullResponse = response.choices[0]?.message?.content || "";
-        await chatStorage.createMessage(conversationId, "assistant", fullResponse);
-        autoExtractMemories(content || "", fullResponse);
-        res.write(`data: ${JSON.stringify({ content: fullResponse })}\n\n`);
-        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
-        res.end();
-        return;
-      }
 
-      const stream = await openai.chat.completions.create({
-        model,
-        messages: [systemMessage, ...chatHistory],
-        stream: true,
-        max_completion_tokens: maxTokens,
-      });
+        const choice = response.choices[0];
+        const message = choice?.message;
 
-      let fullResponse = "";
+        if (message?.tool_calls && message.tool_calls.length > 0) {
+          allMessages.push(message);
 
-      for await (const chunk of stream) {
-        const content = chunk.choices[0]?.delta?.content || "";
-        if (content) {
-          fullResponse += content;
-          res.write(`data: ${JSON.stringify({ content })}\n\n`);
+          for (const toolCall of message.tool_calls) {
+            const fnName = toolCall.function.name;
+            let fnArgs: any = {};
+            try {
+              fnArgs = JSON.parse(toolCall.function.arguments);
+            } catch {}
+
+            res.write(`data: ${JSON.stringify({ tool_call: { name: fnName, args: fnArgs } })}\n\n`);
+
+            const toolResult = await executeToolCall(fnName, fnArgs);
+
+            res.write(`data: ${JSON.stringify({ tool_result: { name: fnName, result: toolResult.slice(0, 2000) } })}\n\n`);
+
+            allMessages.push({
+              role: "tool",
+              tool_call_id: toolCall.id,
+              content: toolResult,
+            });
+          }
+          continue;
         }
+
+        const finalContent = message?.content || "";
+        if (finalContent) {
+          res.write(`data: ${JSON.stringify({ content: finalContent })}\n\n`);
+          await chatStorage.createMessage(conversationId, "assistant", finalContent);
+          autoExtractMemories(content || "", finalContent);
+        } else {
+          await chatStorage.createMessage(conversationId, "assistant", "[No response generated]");
+        }
+
+        break;
       }
 
-      await chatStorage.createMessage(conversationId, "assistant", fullResponse);
-      autoExtractMemories(content || "", fullResponse);
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
       res.end();
     } catch (error) {

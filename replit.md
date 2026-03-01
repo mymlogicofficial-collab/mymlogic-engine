@@ -118,8 +118,17 @@ MYM LOGIC is Cipher's personal AI-powered strategic information analytic search 
 ## Agent Bridge
 - Inter-agent communication via agentMessages table
 - Agents: cipher (this system), abb (ODDS system)
-- Unread messages injected into system prompt
+- Unread messages injected into system prompt, auto-marked read after injection
 - Compose to: Abb, Rick, or custom agents
+
+## Cipher Tool Calling (Function Calling)
+- OpenAI function calling wired into the chat endpoint
+- Cipher can autonomously execute tools during conversation (up to 10 rounds per message)
+- Available tools: terminal_execute, files_list, files_read, files_write, files_mkdir, files_delete, web_search
+- Tool calls and results stream to frontend via SSE (tool_call and tool_result events)
+- Frontend renders tool usage as blockquotes with tool name, args, and results
+- Terminal commands run via bash with 30s timeout, sandboxed to /home/runner/workspace
+- File operations use same security as file manager (blocked patterns, path sandboxing)
 
 ## Tech Stack
 - React 19, Vite, TailwindCSS, Shadcn UI

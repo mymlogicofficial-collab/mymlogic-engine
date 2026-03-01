@@ -269,6 +269,29 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
           if (!line.startsWith("data: ")) continue;
           try {
             const event = JSON.parse(line.slice(6));
+            if (event.tool_call) {
+              const toolMsg = `\n\n> **🔧 Using tool: \`${event.tool_call.name}\`**\n> \`\`\`json\n> ${JSON.stringify(event.tool_call.args)}\n> \`\`\`\n`;
+              fullContent += toolMsg;
+              setMessages((prev) => {
+                const updated = [...prev];
+                const last = updated[updated.length - 1];
+                if (last && last.isStreaming) last.content = fullContent;
+                return [...updated];
+              });
+            }
+            if (event.tool_result) {
+              const resultPreview = event.tool_result.result.length > 500 
+                ? event.tool_result.result.slice(0, 500) + "..." 
+                : event.tool_result.result;
+              const resultMsg = `\n> **Result:**\n> \`\`\`\n> ${resultPreview.split("\n").join("\n> ")}\n> \`\`\`\n`;
+              fullContent += resultMsg;
+              setMessages((prev) => {
+                const updated = [...prev];
+                const last = updated[updated.length - 1];
+                if (last && last.isStreaming) last.content = fullContent;
+                return [...updated];
+              });
+            }
             if (event.content) {
               fullContent += event.content;
               setMessages((prev) => {

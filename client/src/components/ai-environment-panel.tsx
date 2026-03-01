@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Badge } from "@/components/ui/badge";
+import { useToast } from "@/hooks/use-toast";
 import {
   Settings,
   Brain,
@@ -18,11 +19,14 @@ import {
   Check,
   Palette,
   Wand2,
+  Play,
+  Loader2,
 } from "lucide-react";
 
 export interface AIEnvironmentConfig {
   model: string;
   voice: string;
+  voiceSpeed: number;
   systemPrompt: string;
   imageGenEnabled: boolean;
   imageSize: string;
@@ -35,6 +39,7 @@ export interface AIEnvironmentConfig {
 const DEFAULT_CONFIG: AIEnvironmentConfig = {
   model: "gpt-5.2",
   voice: "alloy",
+  voiceSpeed: 1.0,
   systemPrompt: `You are MYM LOGIC AI, an advanced strategic information analytic search engine and intelligent assistant. You have massive image analysis capabilities and can interpret any kind of visual content with precision. You are designed to:
 
 1. Analyze images in extraordinary detail
@@ -61,12 +66,12 @@ const AVAILABLE_MODELS = [
 ];
 
 const AVAILABLE_VOICES = [
-  { value: "alloy", label: "Alloy" },
-  { value: "echo", label: "Echo" },
-  { value: "fable", label: "Fable" },
-  { value: "onyx", label: "Onyx" },
-  { value: "nova", label: "Nova" },
-  { value: "shimmer", label: "Shimmer" },
+  { value: "alloy", label: "Alloy", description: "Neutral, balanced" },
+  { value: "echo", label: "Echo", description: "Deep, resonant" },
+  { value: "fable", label: "Fable", description: "Warm, expressive" },
+  { value: "onyx", label: "Onyx", description: "Authoritative, strong" },
+  { value: "nova", label: "Nova", description: "Bright, energetic" },
+  { value: "shimmer", label: "Shimmer", description: "Soft, gentle" },
 ];
 
 const IMAGE_SIZES = [
@@ -84,6 +89,8 @@ interface AIEnvironmentPanelProps {
 export function AIEnvironmentPanel({ config, onConfigChange, onClose }: AIEnvironmentPanelProps) {
   const [localConfig, setLocalConfig] = useState<AIEnvironmentConfig>({ ...config });
   const [saved, setSaved] = useState(false);
+  const [isTestingVoice, setIsTestingVoice] = useState(false);
+  const { toast } = useToast();
 
   const updateField = <K extends keyof AIEnvironmentConfig>(key: K, value: AIEnvironmentConfig[K]) => {
     setLocalConfig((prev) => ({ ...prev, [key]: value }));
@@ -149,16 +156,74 @@ export function AIEnvironmentPanel({ config, onConfigChange, onClose }: AIEnviro
               <Mic className="w-4 h-4 text-primary" />
               <Label className="text-xs font-semibold uppercase tracking-wider">Voice Profile</Label>
             </div>
-            <Select value={localConfig.voice} onValueChange={(v) => updateField("voice", v)}>
-              <SelectTrigger data-testid="select-voice">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {AVAILABLE_VOICES.map((v) => (
-                  <SelectItem key={v.value} value={v.value}>{v.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex items-center gap-2">
+              <Select value={localConfig.voice} onValueChange={(v) => updateField("voice", v)}>
+                <SelectTrigger data-testid="select-voice" className="flex-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {AVAILABLE_VOICES.map((v) => (
+                    <SelectItem key={v.value} value={v.value}>
+                      <div className="flex items-center gap-2">
+                        <span>{v.label}</span>
+                        <span className="text-[10px] text-muted-foreground">{v.description}</span>
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                size="icon"
+                variant="ghost"
+                disabled={isTestingVoice}
+                onClick={async () => {
+                  setIsTestingVoice(true);
+                  try {
+                    const res = await fetch("/api/voice/test", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ voice: localConfig.voice, speed: localConfig.voiceSpeed }),
+                    });
+                    if (!res.ok) throw new Error("Failed to generate voice sample");
+                    const data = await res.json();
+                    const audioBytes = Uint8Array.from(atob(data.audio), (c) => c.charCodeAt(0));
+                    const blob = new Blob([audioBytes], { type: "audio/wav" });
+                    const url = URL.createObjectURL(blob);
+                    const audio = new Audio(url);
+                    audio.playbackRate = localConfig.voiceSpeed;
+                    audio.onended = () => URL.revokeObjectURL(url);
+                    await audio.play();
+                  } catch {
+                    toast({ title: "Voice Test Failed", description: "Could not play voice sample.", variant: "destructive" });
+                  } finally {
+                    setIsTestingVoice(false);
+                  }
+                }}
+                data-testid="button-test-voice"
+                title="Test Voice"
+              >
+                {isTestingVoice ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+              </Button>
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              {AVAILABLE_VOICES.find((v) => v.value === localConfig.voice)?.label} — {AVAILABLE_VOICES.find((v) => v.value === localConfig.voice)?.description}
+            </p>
+
+            <div className="pt-1">
+              <Label className="text-[11px] text-muted-foreground mb-1.5 block">Voice Speed</Label>
+              <div className="flex items-center gap-3">
+                <Slider
+                  value={[localConfig.voiceSpeed]}
+                  min={0.5}
+                  max={2.0}
+                  step={0.1}
+                  onValueChange={(v) => updateField("voiceSpeed", v[0])}
+                  className="flex-1"
+                  data-testid="slider-voice-speed"
+                />
+                <Badge variant="secondary" className="min-w-[50px] justify-center">{localConfig.voiceSpeed.toFixed(1)}x</Badge>
+              </div>
+            </div>
           </div>
 
           <div className="space-y-3">

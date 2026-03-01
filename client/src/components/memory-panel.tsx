@@ -15,6 +15,7 @@ import {
   Tag,
   Loader2,
   BookOpen,
+  FileDown,
 } from "lucide-react";
 
 const CATEGORIES = [
@@ -74,6 +75,20 @@ export function MemoryPanel() {
     },
   });
 
+  const seedMemories = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/memories/seed");
+      return res.json();
+    },
+    onSuccess: (data: { seeded: number; message: string }) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/memories"] });
+      toast({ title: "AGENT.md Loaded", description: data.message });
+    },
+    onError: () => {
+      toast({ title: "Seed Failed", description: "Could not load memories from AGENT.md", variant: "destructive" });
+    },
+  });
+
   const getCategoryInfo = (cat: string) => {
     return CATEGORIES.find((c) => c.value === cat) || CATEGORIES[CATEGORIES.length - 1];
   };
@@ -96,16 +111,29 @@ export function MemoryPanel() {
             {allMemories.length} stored
           </span>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setIsAdding(!isAdding)}
-          className="h-7 text-xs border-[#30363d] bg-[#161b22] text-[#c9d1d9] hover:bg-[#1f2937]"
-          data-testid="button-add-memory"
-        >
-          <Plus className="w-3 h-3 mr-1" />
-          Add
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => seedMemories.mutate()}
+            disabled={seedMemories.isPending}
+            className="h-7 text-xs border-[#30363d] bg-[#161b22] text-[#c9d1d9]"
+            data-testid="button-seed-memories"
+          >
+            {seedMemories.isPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <FileDown className="w-3 h-3 mr-1" />}
+            Seed
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setIsAdding(!isAdding)}
+            className="h-7 text-xs border-[#30363d] bg-[#161b22] text-[#c9d1d9]"
+            data-testid="button-add-memory"
+          >
+            <Plus className="w-3 h-3 mr-1" />
+            Add
+          </Button>
+        </div>
       </div>
 
       <ScrollArea className="flex-1">

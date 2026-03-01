@@ -14,6 +14,7 @@ import { AIEnvironmentPanel, DEFAULT_CONFIG, type AIEnvironmentConfig } from "@/
 import { TerminalPanel } from "@/components/terminal-panel";
 import { EnvironmetricsPanel } from "@/components/environmetrics-panel";
 import { MemoryPanel } from "@/components/memory-panel";
+import { FileManagerPanel } from "@/components/file-manager-panel";
 import type { Conversation, Message } from "@shared/schema";
 import {
   X,
@@ -35,7 +36,16 @@ import {
   Terminal,
   ShieldCheck,
   BookOpen,
+  Globe,
+  Download,
+  FolderOpen,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 interface ChatWindowProps {
   isOpen: boolean;
@@ -56,18 +66,22 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<MessageDisplay[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings" | "terminal" | "environmetrics" | "memory">("chat");
+  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings" | "terminal" | "environmetrics" | "memory" | "files">("chat");
   const [isMaximized, setIsMaximized] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
   const [aiConfig, setAiConfig] = useState<AIEnvironmentConfig>(() => {
     if (typeof window !== "undefined") {
       const stored = localStorage.getItem("mym-ai-config");
       if (stored) {
-        try { return JSON.parse(stored); } catch {}
+        try {
+          const parsed = JSON.parse(stored);
+          return { ...DEFAULT_CONFIG, ...parsed };
+        } catch {}
       }
     }
     return { ...DEFAULT_CONFIG };
@@ -338,6 +352,120 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
     }
   };
 
+  const handleWebSearch = async () => {
+    if (!input.trim() || isStreaming) return;
+
+    const activeConvId = await ensureConversation(input.trim().slice(0, 50));
+    const query = input.trim();
+    setInput("");
+    setIsSearching(true);
+
+    const userMsg: MessageDisplay = {
+      id: Date.now(),
+      role: "user",
+      content: `Search the web for: ${query}`,
+    };
+    const assistantMsg: MessageDisplay = {
+      id: Date.now() + 1,
+      role: "assistant",
+      content: "Searching the web...",
+      isStreaming: true,
+    };
+
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    setIsStreaming(true);
+
+    try {
+      const searchRes = await apiRequest("POST", "/api/search", { query });
+      const searchData = await searchRes.json();
+
+      let searchContext = `[Web Search Results for "${query}"]\n\n`;
+      for (const result of searchData.results || []) {
+        searchContext += `--- ${result.title} ---\n${result.snippet}\n`;
+        if (result.url) searchContext += `Source: ${result.url}\n`;
+        searchContext += "\n";
+      }
+      searchContext += "\nAnalyze these search results and provide a comprehensive summary with key insights.";
+
+      setMessages((prev) => {
+        const updated = [...prev];
+        const last = updated[updated.length - 1];
+        if (last && last.isStreaming) {
+          last.content = "";
+          last.isStreaming = true;
+        }
+        return [...updated];
+      });
+
+      const response = await fetch(`/api/conversations/${activeConvId}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: searchContext,
+          config: {
+            model: aiConfig.model,
+            maxTokens: aiConfig.maxTokens,
+            systemPrompt: aiConfig.systemPrompt,
+            streamingEnabled: aiConfig.streamingEnabled,
+          },
+        }),
+      });
+
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("No response body");
+
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let fullContent = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+            if (event.content) {
+              fullContent += event.content;
+              setMessages((prev) => {
+                const updated = [...prev];
+                const last = updated[updated.length - 1];
+                if (last && last.isStreaming) {
+                  last.content = fullContent;
+                }
+                return [...updated];
+              });
+            }
+            if (event.done) {
+              setMessages((prev) => prev.map((m) => ({ ...m, isStreaming: false })));
+            }
+          } catch {}
+        }
+      }
+    } catch (error) {
+      toast({ title: "Error", description: "Web search failed", variant: "destructive" });
+      setMessages((prev) => {
+        const updated = [...prev];
+        const last = updated[updated.length - 1];
+        if (last && last.isStreaming) {
+          last.content = "Search failed. Please try again.";
+          last.isStreaming = false;
+        }
+        return [...updated];
+      });
+    } finally {
+      setIsSearching(false);
+      setIsStreaming(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/conversations", activeConvId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/conversations"] });
+    }
+  };
+
   const handleVoiceToggle = async () => {
     if (!aiConfig.voiceChatEnabled) {
       toast({ title: "Disabled", description: "Voice chat is disabled in environment settings.", variant: "destructive" });
@@ -355,7 +483,8 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
         setIsStreaming(true);
         await voiceStream.streamVoiceResponse(
           `/api/conversations/${activeConvId}/messages`,
-          blob
+          blob,
+          { voice: aiConfig.voice, speed: aiConfig.voiceSpeed }
         );
       }
     } else {
@@ -416,10 +545,10 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
               </div>
               <div>
                 <h3 className="text-sm font-semibold" data-testid="text-chat-title">
-                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : activePanel === "terminal" ? "Builder Terminal" : activePanel === "environmetrics" ? "Environmetrics" : activePanel === "memory" ? "Memory Bank" : "MYM LOGIC AI"}
+                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : activePanel === "terminal" ? "Builder Terminal" : activePanel === "environmetrics" ? "Environmetrics" : activePanel === "memory" ? "Memory Bank" : activePanel === "files" ? "File Manager" : "MYM LOGIC AI"}
                 </h3>
                 <p className="text-[10px] text-muted-foreground">
-                  {isStreaming ? "Processing..." : isRecording ? "Listening..." : isGeneratingImage ? "Generating..." : `${aiConfig.model}`}
+                  {isStreaming ? (isSearching ? "Searching..." : "Processing...") : isRecording ? "Listening..." : isGeneratingImage ? "Generating..." : `${aiConfig.model}`}
                 </p>
               </div>
             </div>
@@ -446,6 +575,15 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
             <Button
               size="icon"
               variant="ghost"
+              onClick={() => setActivePanel(activePanel === "files" ? "chat" : "files")}
+              data-testid="button-files"
+              title="File Manager"
+            >
+              <FolderOpen className={`w-4 h-4 ${activePanel === "files" ? "text-primary" : ""}`} />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
               onClick={() => setActivePanel(activePanel === "terminal" ? "chat" : "terminal")}
               data-testid="button-terminal"
               title="Builder Terminal"
@@ -460,6 +598,34 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
             >
               <Settings className={`w-4 h-4 ${activePanel === "settings" ? "text-primary" : ""}`} />
             </Button>
+            {conversationId && activePanel === "chat" && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    data-testid="button-export-chat"
+                    title="Export conversation"
+                  >
+                    <Download className="w-4 h-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    onClick={() => window.open(`/api/conversations/${conversationId}/export?format=markdown`, "_blank")}
+                    data-testid="button-export-chat-md"
+                  >
+                    Export as Markdown
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => window.open(`/api/conversations/${conversationId}/export?format=json`, "_blank")}
+                    data-testid="button-export-chat-json"
+                  >
+                    Export as JSON
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             <Button
               size="icon"
               variant="ghost"
@@ -489,7 +655,11 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
         </div>
 
         <div className="flex-1 flex min-h-0">
-          {activePanel === "memory" ? (
+          {activePanel === "files" ? (
+            <div className="flex-1">
+              <FileManagerPanel />
+            </div>
+          ) : activePanel === "memory" ? (
             <div className="flex-1">
               <MemoryPanel />
             </div>
@@ -650,6 +820,16 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
                       title="Generate image from prompt"
                     >
                       <Wand2 className={`w-4 h-4 ${isGeneratingImage ? "animate-spin" : ""}`} />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={handleWebSearch}
+                      disabled={!input.trim() || isStreaming}
+                      data-testid="button-web-search"
+                      title="Search the web"
+                    >
+                      <Globe className={`w-4 h-4 ${isSearching ? "animate-spin" : ""}`} />
                     </Button>
                   </div>
                   <Textarea

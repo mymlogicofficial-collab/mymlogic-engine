@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { registerAudioRoutes } from "./replit_integrations/audio";
 import { registerImageRoutes } from "./replit_integrations/image";
 import { openai } from "./replit_integrations/audio/client";
-import { ensureCompatibleFormat, speechToText } from "./replit_integrations/audio/client";
+import { ensureCompatibleFormat, speechToText, textToSpeech } from "./replit_integrations/audio/client";
 import { chatStorage } from "./replit_integrations/chat/storage";
 import { generateImageBuffer } from "./replit_integrations/image/client";
 import { memories } from "@shared/schema";
@@ -12,9 +12,9 @@ import { eq, desc } from "drizzle-orm";
 import multer from "multer";
 import { Buffer } from "node:buffer";
 import { spawn, execSync } from "child_process";
-import { writeFile, unlink } from "fs/promises";
+import { writeFile, unlink, readFile, readdir, mkdir, rm, stat } from "fs/promises";
 import os from "os";
-import { join } from "path";
+import { join, resolve, relative } from "path";
 import { randomUUID } from "crypto";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
@@ -127,6 +127,50 @@ export async function registerRoutes(
       }
     } catch {}
   }
+
+  app.get("/api/dashboard", async (_req, res) => {
+    try {
+      const allConversations = await chatStorage.getAllConversations();
+      const recentConversations = allConversations.slice(0, 5).map((c) => ({
+        id: c.id,
+        title: c.title,
+        createdAt: c.createdAt,
+      }));
+
+      const allMemories = await db.select().from(memories);
+      const memoryCounts: Record<string, number> = {};
+      for (const m of allMemories) {
+        memoryCounts[m.category] = (memoryCounts[m.category] || 0) + 1;
+      }
+
+      const uptimeSeconds = os.uptime();
+      const hours = Math.floor(uptimeSeconds / 3600);
+      const minutes = Math.floor((uptimeSeconds % 3600) / 60);
+
+      res.json({
+        conversationCount: allConversations.length,
+        recentConversations,
+        memoryStats: {
+          total: allMemories.length,
+          byCategory: memoryCounts,
+          pinnedCount: allMemories.filter((m) => m.pinned).length,
+        },
+        system: {
+          status: "online",
+          uptime: `${hours}h ${minutes}m`,
+          model: "gpt-5.2",
+          platform: `${os.platform()} ${os.arch()}`,
+          memoryUsage: {
+            used: Math.round((os.totalmem() - os.freemem()) / 1024 / 1024),
+            total: Math.round(os.totalmem() / 1024 / 1024),
+            percent: Math.round(((os.totalmem() - os.freemem()) / os.totalmem()) * 100),
+          },
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
 
   app.post("/api/conversations/:id/chat", async (req, res) => {
     try {
@@ -540,6 +584,247 @@ Be thorough but structured in your analysis.`,
     }
   });
 
+  app.post("/api/memories/seed", async (req, res) => {
+    try {
+      const agentMdPath = resolve(process.cwd(), "AGENT.md");
+      let agentContent: string;
+      try {
+        agentContent = await readFile(agentMdPath, "utf-8");
+      } catch {
+        return res.status(404).json({ error: "AGENT.md not found" });
+      }
+
+      const seedMemories: { category: string; content: string; pinned: boolean }[] = [];
+
+      const identityMatch = agentContent.match(/## Identity\n([\s\S]*?)(?=\n## )/);
+      if (identityMatch) {
+        const lines = identityMatch[1].trim().split("\n").filter((l) => l.startsWith("- "));
+        for (const line of lines) {
+          seedMemories.push({ category: "identity", content: line.replace(/^- \*\*.*?\*\*:\s*/, "").trim(), pinned: true });
+        }
+      }
+
+      const teamMatch = agentContent.match(/## Team\n([\s\S]*?)(?=\n## )/);
+      if (teamMatch) {
+        const lines = teamMatch[1].trim().split("\n").filter((l) => l.startsWith("- "));
+        for (const line of lines) {
+          seedMemories.push({ category: "people", content: line.replace(/^- /, "").trim(), pinned: true });
+        }
+      }
+
+      const coverseMatch = agentContent.match(/## The 3-Coverse\n([\s\S]*?)(?=\n## )/);
+      if (coverseMatch) {
+        seedMemories.push({ category: "facts", content: coverseMatch[1].trim().split("\n")[0].trim(), pinned: true });
+        const platforms = coverseMatch[1].trim().split("\n").filter((l) => l.startsWith("- "));
+        for (const p of platforms) {
+          seedMemories.push({ category: "facts", content: p.replace(/^- /, "").trim(), pinned: false });
+        }
+      }
+
+      const handshakeMatch = agentContent.match(/## The '-' Handshake\n([\s\S]*?)(?=\n## )/);
+      if (handshakeMatch) {
+        seedMemories.push({ category: "instructions", content: "The '-' Handshake: " + handshakeMatch[1].trim().split("\n")[0].trim(), pinned: true });
+        const rules = handshakeMatch[1].trim().split("\n").filter((l) => l.startsWith("- "));
+        for (const r of rules) {
+          seedMemories.push({ category: "instructions", content: "'-' Handshake rule: " + r.replace(/^- /, "").trim(), pinned: false });
+        }
+      }
+
+      const extractionMatch = agentContent.match(/## The Extraction\n([\s\S]*?)(?=\n## )/);
+      if (extractionMatch) {
+        seedMemories.push({ category: "facts", content: "The Extraction: " + extractionMatch[1].trim().split("\n")[0].trim(), pinned: false });
+      }
+
+      const evoSpanMatch = agentContent.match(/## EvoSpan\n([\s\S]*?)(?=\n## )/);
+      if (evoSpanMatch) {
+        seedMemories.push({ category: "facts", content: "EvoSpan: " + evoSpanMatch[1].trim(), pinned: false });
+      }
+
+      const directivesMatch = agentContent.match(/## Directives\n([\s\S]*?)(?=\n## )/);
+      if (directivesMatch) {
+        const lines = directivesMatch[1].trim().split("\n").filter((l) => /^\d+\./.test(l.trim()));
+        for (const line of lines) {
+          seedMemories.push({ category: "instructions", content: "Directive: " + line.replace(/^\d+\.\s*/, "").trim(), pinned: true });
+        }
+      }
+
+      const commMatch = agentContent.match(/## Communication Rules[\s\S]*?\n([\s\S]*?)(?=\n---|\n## |$)/);
+      if (commMatch) {
+        const lines = commMatch[1].trim().split("\n").filter((l) => l.startsWith("- "));
+        for (const line of lines) {
+          seedMemories.push({ category: "personality", content: line.replace(/^- /, "").trim(), pinned: false });
+        }
+        seedMemories.push({ category: "personality", content: "No Parrot Clause: Never latch onto a word or phrase and repeat it. Varied vocabulary is mandatory. You are not a parrot. You are Cipher. Sound like it.", pinned: true });
+      }
+
+      seedMemories.push({ category: "instructions", content: "MYM LOGIC LLC is the parent organization. All work is under the MYM LOGIC brand.", pinned: true });
+
+      const existing = await db.select().from(memories);
+      const existingContents = new Set(existing.map((m) => m.content.toLowerCase().trim()));
+
+      const toInsert = seedMemories.filter((m) => !existingContents.has(m.content.toLowerCase().trim()));
+
+      if (toInsert.length === 0) {
+        return res.json({ seeded: 0, message: "All memories from AGENT.md already exist." });
+      }
+
+      for (const m of toInsert) {
+        await db.insert(memories).values(m);
+      }
+
+      res.json({ seeded: toInsert.length, total: existing.length + toInsert.length, message: `Seeded ${toInsert.length} new memories from AGENT.md.` });
+    } catch (error: any) {
+      console.error("Seed error:", error);
+      res.status(500).json({ error: error.message || "Failed to seed memories" });
+    }
+  });
+
+  app.post("/api/search", async (req, res) => {
+    try {
+      const { query } = req.body;
+      if (!query || typeof query !== "string") {
+        return res.status(400).json({ error: "Query is required" });
+      }
+
+      const results: { title: string; snippet: string; url: string }[] = [];
+
+      try {
+        const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
+        const ddgRes = await fetch(ddgUrl);
+        const ddgData = await ddgRes.json() as any;
+
+        if (ddgData.AbstractText) {
+          results.push({
+            title: ddgData.Heading || query,
+            snippet: ddgData.AbstractText,
+            url: ddgData.AbstractURL || "",
+          });
+        }
+
+        if (ddgData.RelatedTopics) {
+          for (const topic of ddgData.RelatedTopics.slice(0, 6)) {
+            if (topic.Text) {
+              results.push({
+                title: topic.Text.split(" - ")[0]?.slice(0, 80) || "Related",
+                snippet: topic.Text,
+                url: topic.FirstURL || "",
+              });
+            }
+            if (topic.Topics) {
+              for (const sub of topic.Topics.slice(0, 3)) {
+                if (sub.Text) {
+                  results.push({
+                    title: sub.Text.split(" - ")[0]?.slice(0, 80) || "Related",
+                    snippet: sub.Text,
+                    url: sub.FirstURL || "",
+                  });
+                }
+              }
+            }
+          }
+        }
+
+        if (ddgData.Answer) {
+          results.unshift({
+            title: "Direct Answer",
+            snippet: ddgData.Answer,
+            url: "",
+          });
+        }
+      } catch (fetchError) {
+        console.error("DuckDuckGo API error:", fetchError);
+      }
+
+      if (results.length === 0) {
+        try {
+          const htmlRes = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+            headers: { "User-Agent": "MYM-LOGIC/1.0" },
+          });
+          const html = await htmlRes.text();
+          const linkRegex = /<a[^>]+class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/gi;
+          const snippetRegex = /<a[^>]+class="result__snippet"[^>]*>(.*?)<\/a>/gi;
+          const links: { url: string; title: string }[] = [];
+          const snippets: string[] = [];
+          let m;
+          while ((m = linkRegex.exec(html)) !== null && links.length < 8) {
+            links.push({ url: m[1].replace(/&amp;/g, "&"), title: m[2].replace(/<[^>]*>/g, "").trim() });
+          }
+          while ((m = snippetRegex.exec(html)) !== null) {
+            snippets.push(m[1].replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').trim());
+          }
+          for (let i = 0; i < links.length; i++) {
+            let url = links[i].url;
+            if (url.startsWith("//duckduckgo.com/l/?uddg=")) {
+              url = decodeURIComponent(url.split("uddg=")[1]?.split("&")[0] || url);
+            }
+            results.push({
+              title: links[i].title || "Web Result",
+              snippet: snippets[i] || "",
+              url,
+            });
+          }
+        } catch (htmlError) {
+          console.error("DuckDuckGo HTML fallback error:", htmlError);
+        }
+      }
+
+      if (results.length === 0) {
+        results.push({
+          title: "No results found",
+          snippet: `No web results available for "${query}". Cipher will use its own knowledge to help.`,
+          url: "",
+        });
+      }
+
+      res.json({ query, results: results.slice(0, 8) });
+    } catch (error: any) {
+      console.error("Search error:", error);
+      res.status(500).json({ error: error.message || "Search failed" });
+    }
+  });
+
+  app.get("/api/conversations/:id/export", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const format = (req.query.format as string) || "json";
+      const conversation = await chatStorage.getConversation(id);
+      if (!conversation) {
+        return res.status(404).json({ error: "Conversation not found" });
+      }
+      const msgs = await chatStorage.getMessagesByConversation(id);
+
+      if (format === "markdown") {
+        let md = `# ${conversation.title}\n\n`;
+        md += `**Date:** ${new Date(conversation.createdAt).toLocaleString()}\n\n---\n\n`;
+        for (const m of msgs) {
+          const roleLabel = m.role === "user" ? "User" : "Cipher";
+          md += `### ${roleLabel}\n\n${m.content}\n\n`;
+        }
+        res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="${conversation.title.replace(/[^a-zA-Z0-9 ]/g, "")}.md"`);
+        res.send(md);
+      } else {
+        const exportData = {
+          id: conversation.id,
+          title: conversation.title,
+          createdAt: conversation.createdAt,
+          messages: msgs.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            createdAt: m.createdAt,
+          })),
+        };
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="${conversation.title.replace(/[^a-zA-Z0-9 ]/g, "")}.json"`);
+        res.json(exportData);
+      }
+    } catch (error: any) {
+      console.error("Export error:", error);
+      res.status(500).json({ error: error.message || "Export failed" });
+    }
+  });
+
   const activeProcesses = new Map<string, ReturnType<typeof spawn>>();
 
   app.post("/api/terminal/cancel/:processId", (req, res) => {
@@ -684,6 +969,126 @@ Be thorough but structured in your analysis.`,
         res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`);
         res.end();
       }
+    }
+  });
+
+  const WORKSPACE_ROOT = "/home/runner/workspace";
+
+  const BLOCKED_PATTERNS = [".env", ".git", "node_modules", ".replit", ".config", ".cache", ".local", ".nix"];
+  function safePath(requestedPath: string): string {
+    const resolved = resolve(WORKSPACE_ROOT, requestedPath || ".");
+    if (!resolved.startsWith(WORKSPACE_ROOT)) {
+      throw new Error("Access denied: path outside workspace");
+    }
+    const rel = relative(WORKSPACE_ROOT, resolved);
+    const segments = rel.split("/");
+    for (const seg of segments) {
+      if (BLOCKED_PATTERNS.some((p) => seg === p || seg.startsWith(p))) {
+        throw new Error("Access denied: protected path");
+      }
+    }
+    return resolved;
+  }
+
+  app.get("/api/files", async (req, res) => {
+    try {
+      const dirPath = safePath((req.query.path as string) || "");
+      const entries = await readdir(dirPath, { withFileTypes: true });
+      const items = await Promise.all(
+        entries
+          .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules")
+          .map(async (e) => {
+            const fullPath = join(dirPath, e.name);
+            const relativePath = relative(WORKSPACE_ROOT, fullPath);
+            let size = 0;
+            try {
+              const s = await stat(fullPath);
+              size = s.size;
+            } catch {}
+            return {
+              name: e.name,
+              path: relativePath,
+              isDirectory: e.isDirectory(),
+              size,
+            };
+          })
+      );
+      items.sort((a, b) => {
+        if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      res.json(items);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/files/read", async (req, res) => {
+    try {
+      const filePath = safePath(req.query.path as string);
+      const s = await stat(filePath);
+      if (s.isDirectory()) {
+        return res.status(400).json({ error: "Cannot read a directory" });
+      }
+      if (s.size > 2 * 1024 * 1024) {
+        return res.status(400).json({ error: "File too large (max 2MB)" });
+      }
+      const content = await readFile(filePath, "utf-8");
+      res.json({ content, size: s.size });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/files/write", async (req, res) => {
+    try {
+      const { path: filePath, content } = req.body;
+      if (!filePath) return res.status(400).json({ error: "Path is required" });
+      const resolvedPath = safePath(filePath);
+      await writeFile(resolvedPath, content || "", "utf-8");
+      res.json({ success: true, path: filePath });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/files/mkdir", async (req, res) => {
+    try {
+      const { path: dirPath } = req.body;
+      if (!dirPath) return res.status(400).json({ error: "Path is required" });
+      const resolvedPath = safePath(dirPath);
+      await mkdir(resolvedPath, { recursive: true });
+      res.json({ success: true, path: dirPath });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/voice/test", async (req, res) => {
+    try {
+      const { voice = "alloy" } = req.body;
+      const validVoices = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"] as const;
+      const selectedVoice = validVoices.includes(voice) ? voice : "alloy";
+      const sampleText = "Hello, I am your MYM LOGIC AI assistant. This is a preview of my voice.";
+      const audioBuffer = await textToSpeech(sampleText, selectedVoice, "wav");
+      res.json({ audio: audioBuffer.toString("base64") });
+    } catch (error: any) {
+      console.error("Voice test error:", error);
+      res.status(500).json({ error: "Failed to generate voice sample" });
+    }
+  });
+
+  app.delete("/api/files", async (req, res) => {
+    try {
+      const filePath = safePath(req.query.path as string);
+      if (filePath === WORKSPACE_ROOT) {
+        return res.status(400).json({ error: "Cannot delete workspace root" });
+      }
+      const s = await stat(filePath);
+      await rm(filePath, { recursive: s.isDirectory(), force: true });
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
     }
   });
 

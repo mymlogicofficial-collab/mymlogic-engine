@@ -16,16 +16,15 @@ export function useVoiceStream(callbacks: StreamCallbacks = {}) {
   const playback = useAudioPlayback();
 
   const streamVoiceResponse = useCallback(
-    async (url: string, audioBlob: Blob) => {
+    async (url: string, audioBlob: Blob, options?: { voice?: string; speed?: number }) => {
       await playback.init();
       playback.clear();
 
-      // Convert blob to base64 for JSON body (server expects express.json())
       const base64Audio = await new Promise<string>((resolve) => {
         const fileReader = new FileReader();
         fileReader.onload = () => {
           const result = fileReader.result as string;
-          resolve(result.split(",")[1]); // Remove data URL prefix
+          resolve(result.split(",")[1]);
         };
         fileReader.readAsDataURL(audioBlob);
       });
@@ -33,7 +32,11 @@ export function useVoiceStream(callbacks: StreamCallbacks = {}) {
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ audio: base64Audio }),
+        body: JSON.stringify({
+          audio: base64Audio,
+          voice: options?.voice || "alloy",
+          speed: options?.speed || 1.0,
+        }),
       });
       if (!response.ok) throw new Error("Voice request failed");
 

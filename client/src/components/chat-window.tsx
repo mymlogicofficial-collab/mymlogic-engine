@@ -12,6 +12,7 @@ import { ChatMessage } from "@/components/chat-message";
 import { ConversationList } from "@/components/conversation-list";
 import { AIEnvironmentPanel, DEFAULT_CONFIG, type AIEnvironmentConfig } from "@/components/ai-environment-panel";
 import { TerminalPanel } from "@/components/terminal-panel";
+import { EnvironmetricsPanel } from "@/components/environmetrics-panel";
 import type { Conversation, Message } from "@shared/schema";
 import {
   X,
@@ -31,6 +32,7 @@ import {
   Settings,
   Wand2,
   Terminal,
+  ShieldCheck,
 } from "lucide-react";
 
 interface ChatWindowProps {
@@ -52,7 +54,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<MessageDisplay[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings" | "terminal">("chat");
+  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings" | "terminal" | "environmetrics">("chat");
   const [isMaximized, setIsMaximized] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -412,7 +414,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
               </div>
               <div>
                 <h3 className="text-sm font-semibold" data-testid="text-chat-title">
-                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : activePanel === "terminal" ? "Builder Terminal" : "MYM LOGIC AI"}
+                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : activePanel === "terminal" ? "Builder Terminal" : activePanel === "environmetrics" ? "Environmetrics" : "MYM LOGIC AI"}
                 </h3>
                 <p className="text-[10px] text-muted-foreground">
                   {isStreaming ? "Processing..." : isRecording ? "Listening..." : isGeneratingImage ? "Generating..." : `${aiConfig.model}`}
@@ -421,6 +423,15 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
             </div>
           </div>
           <div className="flex items-center gap-1">
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => setActivePanel(activePanel === "environmetrics" ? "chat" : "environmetrics")}
+              data-testid="button-environmetrics"
+              title="Environmetrics"
+            >
+              <ShieldCheck className={`w-4 h-4 ${activePanel === "environmetrics" ? "text-emerald-400" : ""}`} />
+            </Button>
             <Button
               size="icon"
               variant="ghost"
@@ -467,7 +478,11 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
         </div>
 
         <div className="flex-1 flex min-h-0">
-          {activePanel === "terminal" ? (
+          {activePanel === "environmetrics" ? (
+            <div className="flex-1">
+              <EnvironmetricsPanel />
+            </div>
+          ) : activePanel === "terminal" ? (
             <div className="flex-1">
               <TerminalPanel
                 onRequestAI={(prompt) => {

@@ -8,9 +8,9 @@ import { chatStorage } from "./replit_integrations/chat/storage";
 import { generateImageBuffer } from "./replit_integrations/image/client";
 import multer from "multer";
 import { Buffer } from "node:buffer";
-import { spawn } from "child_process";
+import { spawn, execSync } from "child_process";
 import { writeFile, unlink } from "fs/promises";
-import { tmpdir } from "os";
+import os from "os";
 import { join } from "path";
 import { randomUUID } from "crypto";
 
@@ -207,6 +207,188 @@ Be thorough but structured in your analysis.`,
     }
   });
 
+  app.post("/api/environmetrics/scan", async (req, res) => {
+    try {
+      const run = (cmd: string) => {
+        try { return execSync(cmd, { timeout: 10000, encoding: "utf8" }).trim(); } catch { return ""; }
+      };
+
+      const totalMem = os.totalmem();
+      const freeMem = os.freemem();
+      const usedMem = totalMem - freeMem;
+      const cpus = os.cpus();
+      const loadAvg = os.loadavg();
+
+      const diskInfo = run("df -h / 2>/dev/null | tail -1") || "";
+      const diskParts = diskInfo.split(/\s+/);
+
+      const processList = run("ps aux --no-headers 2>/dev/null | head -50") || "";
+      const netConnections = run("ss -tuln 2>/dev/null | head -30") || run("netstat -tuln 2>/dev/null | head -30") || "";
+      const envVars = run("env 2>/dev/null | wc -l") || "0";
+      const openFiles = run("ls /proc/self/fd 2>/dev/null | wc -l") || "0";
+      const cronJobs = run("crontab -l 2>/dev/null") || "No cron jobs";
+      const lastLogins = run("last -5 2>/dev/null") || "No login history";
+      const suspiciousFiles = run("find /tmp -name '*.sh' -o -name '*.py' -o -name '*.exe' 2>/dev/null | head -20") || "";
+      const setuidFiles = run("find / -perm -4000 -type f 2>/dev/null | head -10") || "";
+      const listeningPorts = run("ss -tlnp 2>/dev/null") || "";
+      const modifiedRecently = run("find /home -mmin -60 -type f 2>/dev/null | head -20") || "";
+      const dnsConfig = run("cat /etc/resolv.conf 2>/dev/null") || "";
+      const kernelModules = run("lsmod 2>/dev/null | head -15") || "";
+      const dockerCheck = run("docker ps 2>/dev/null") || "";
+      const nodeProcesses = run("ps aux 2>/dev/null | grep -i node | grep -v grep") || "";
+      const pythonProcesses = run("ps aux 2>/dev/null | grep -i python | grep -v grep") || "";
+
+      const processes = processList.split("\n").filter(Boolean);
+      const suspiciousProcs = processes.filter(
+        (p) => p.includes("nc ") || p.includes("ncat") || p.includes("socat") ||
+               p.includes("miner") || p.includes("crypto") || p.includes("xmr") ||
+               p.includes("stratum") || p.includes("reverse") || p.includes("bind.*shell")
+      );
+
+      const openPorts = netConnections.split("\n").filter((l) => l.includes("LISTEN")).length;
+      const suspiciousTmpFiles = suspiciousFiles.split("\n").filter(Boolean);
+      const setuidList = setuidFiles.split("\n").filter(Boolean);
+
+      const results: any[] = [];
+
+      results.push({
+        category: "processes",
+        status: suspiciousProcs.length > 0 ? "threat" : "clean",
+        title: `Running Processes (${processes.length})`,
+        details: suspiciousProcs.length > 0
+          ? [`⚠ Suspicious processes detected:`, ...suspiciousProcs, ``, `All processes:`, ...processes.slice(0, 15)]
+          : [`No suspicious processes found.`, `Total: ${processes.length} running`, ``, ...processes.slice(0, 10)],
+      });
+
+      results.push({
+        category: "network",
+        status: openPorts > 10 ? "warning" : "clean",
+        title: `Network & Ports (${openPorts} listening)`,
+        details: [
+          `Listening ports: ${openPorts}`,
+          ``,
+          ...listeningPorts.split("\n").filter(Boolean).slice(0, 15),
+        ],
+      });
+
+      results.push({
+        category: "filesystem",
+        status: suspiciousTmpFiles.length > 5 ? "warning" : "clean",
+        title: `Filesystem Scan`,
+        details: [
+          `Temp scripts: ${suspiciousTmpFiles.length} found`,
+          ...(suspiciousTmpFiles.length > 0 ? [`Files:`, ...suspiciousTmpFiles.slice(0, 10)] : []),
+          ``,
+          `SetUID binaries: ${setuidList.length}`,
+          ...(setuidList.length > 0 ? setuidList.slice(0, 5) : []),
+          ``,
+          `Recently modified files (last hour):`,
+          ...(modifiedRecently ? modifiedRecently.split("\n").filter(Boolean).slice(0, 10) : ["None"]),
+        ],
+      });
+
+      results.push({
+        category: "environment",
+        status: "info",
+        title: `Environment Variables (${envVars})`,
+        details: [
+          `Total env vars: ${envVars}`,
+          `Open file descriptors: ${openFiles}`,
+          ``,
+          `DNS Configuration:`,
+          ...(dnsConfig ? dnsConfig.split("\n").filter(Boolean) : ["Not available"]),
+        ],
+      });
+
+      results.push({
+        category: "services",
+        status: "info",
+        title: "Active Services",
+        details: [
+          `Node.js processes:`,
+          ...(nodeProcesses ? nodeProcesses.split("\n").filter(Boolean).slice(0, 5) : ["None"]),
+          ``,
+          `Python processes:`,
+          ...(pythonProcesses ? pythonProcesses.split("\n").filter(Boolean).slice(0, 5) : ["None"]),
+          ``,
+          `Docker:`,
+          dockerCheck || "Not running / not available",
+          ``,
+          `Cron jobs:`,
+          cronJobs,
+        ],
+      });
+
+      results.push({
+        category: "kernel",
+        status: "info",
+        title: "System & Kernel",
+        details: [
+          `Platform: ${os.platform()} ${os.arch()}`,
+          `Kernel: ${os.release()}`,
+          `Hostname: ${os.hostname()}`,
+          `Uptime: ${Math.floor(os.uptime() / 3600)}h ${Math.floor((os.uptime() % 3600) / 60)}m`,
+          ``,
+          `Loaded kernel modules:`,
+          ...(kernelModules ? kernelModules.split("\n").filter(Boolean).slice(0, 10) : ["Not available"]),
+        ],
+      });
+
+      const hasThreats = results.some((r) => r.status === "threat");
+      const hasWarnings = results.some((r) => r.status === "warning");
+      const overallStatus = hasThreats ? "threat" : hasWarnings ? "warning" : "clean";
+
+      let aiAnalysis = "";
+      try {
+        const scanSummary = results.map((r) => `${r.title}: ${r.status} - ${r.details.slice(0, 3).join("; ")}`).join("\n");
+        const aiResponse = await openai.chat.completions.create({
+          model: "gpt-5.2",
+          messages: [
+            {
+              role: "system",
+              content: `You are Cipher Jim's security analyst AI. Analyze system scan results and provide a brief, sharp assessment. Focus on: threats, anomalies, recommendations. Be direct and tactical. Keep it under 150 words.`,
+            },
+            {
+              role: "user",
+              content: `Scan results:\n${scanSummary}\n\nOverall: ${overallStatus}\nMemory: ${Math.round((usedMem / totalMem) * 100)}%\nCPU load: ${loadAvg[0].toFixed(2)}\nOpen ports: ${openPorts}\nSuspicious processes: ${suspiciousProcs.length}\nTemp scripts: ${suspiciousTmpFiles.length}`,
+            },
+          ],
+          max_completion_tokens: 512,
+        });
+        aiAnalysis = aiResponse.choices[0]?.message?.content || "";
+      } catch {}
+
+      res.json({
+        timestamp: new Date().toISOString(),
+        overallStatus,
+        systemInfo: {
+          platform: `${os.platform()} ${os.arch()} - ${os.release()}`,
+          uptime: `${Math.floor(os.uptime() / 3600)}h ${Math.floor((os.uptime() % 3600) / 60)}m`,
+          memory: {
+            used: `${Math.round(usedMem / 1024 / 1024)}MB`,
+            total: `${Math.round(totalMem / 1024 / 1024)}MB`,
+            percent: Math.round((usedMem / totalMem) * 100),
+          },
+          cpu: {
+            model: cpus[0]?.model || "Unknown",
+            cores: cpus.length,
+            load: `${loadAvg[0].toFixed(2)}`,
+          },
+          disk: {
+            used: diskParts[2] || "N/A",
+            total: diskParts[1] || "N/A",
+            percent: parseInt(diskParts[4]) || 0,
+          },
+        },
+        results,
+        aiAnalysis,
+      });
+    } catch (error: any) {
+      console.error("Environmetrics scan error:", error);
+      res.status(500).json({ error: error.message || "Scan failed" });
+    }
+  });
+
   const activeProcesses = new Map<string, ReturnType<typeof spawn>>();
 
   app.post("/api/terminal/cancel/:processId", (req, res) => {
@@ -259,7 +441,7 @@ Be thorough but structured in your analysis.`,
       }
 
       if (type === "code") {
-        const tmpFile = join(tmpdir(), `mym-${randomUUID()}`);
+        const tmpFile = join(os.tmpdir(), `mym-${randomUUID()}`);
         let cmd: string;
         let args: string[];
 

@@ -11,6 +11,7 @@ import { useVoiceStream } from "../../replit_integrations/audio/useVoiceStream";
 import { ChatMessage } from "@/components/chat-message";
 import { ConversationList } from "@/components/conversation-list";
 import { AIEnvironmentPanel, DEFAULT_CONFIG, type AIEnvironmentConfig } from "@/components/ai-environment-panel";
+import { TerminalPanel } from "@/components/terminal-panel";
 import type { Conversation, Message } from "@shared/schema";
 import {
   X,
@@ -29,6 +30,7 @@ import {
   Paperclip,
   Settings,
   Wand2,
+  Terminal,
 } from "lucide-react";
 
 interface ChatWindowProps {
@@ -50,7 +52,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<MessageDisplay[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings">("chat");
+  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings" | "terminal">("chat");
   const [isMaximized, setIsMaximized] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -410,7 +412,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
               </div>
               <div>
                 <h3 className="text-sm font-semibold" data-testid="text-chat-title">
-                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : "MYM LOGIC AI"}
+                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : activePanel === "terminal" ? "Builder Terminal" : "MYM LOGIC AI"}
                 </h3>
                 <p className="text-[10px] text-muted-foreground">
                   {isStreaming ? "Processing..." : isRecording ? "Listening..." : isGeneratingImage ? "Generating..." : `${aiConfig.model}`}
@@ -419,6 +421,15 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
             </div>
           </div>
           <div className="flex items-center gap-1">
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => setActivePanel(activePanel === "terminal" ? "chat" : "terminal")}
+              data-testid="button-terminal"
+              title="Builder Terminal"
+            >
+              <Terminal className={`w-4 h-4 ${activePanel === "terminal" ? "text-emerald-400" : ""}`} />
+            </Button>
             <Button
               size="icon"
               variant="ghost"
@@ -456,7 +467,16 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
         </div>
 
         <div className="flex-1 flex min-h-0">
-          {activePanel === "settings" ? (
+          {activePanel === "terminal" ? (
+            <div className="flex-1">
+              <TerminalPanel
+                onRequestAI={(prompt) => {
+                  setInput(prompt);
+                  setActivePanel("chat");
+                }}
+              />
+            </div>
+          ) : activePanel === "settings" ? (
             <div className="flex-1">
               <AIEnvironmentPanel
                 config={aiConfig}

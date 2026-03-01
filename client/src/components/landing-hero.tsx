@@ -12,6 +12,7 @@ import {
   Zap,
   Shield,
   Eye,
+  Terminal,
 } from "lucide-react";
 
 interface LandingHeroProps {
@@ -46,6 +47,11 @@ export function LandingHero({ onOpenChat }: LandingHeroProps) {
       icon: Zap,
       title: "Image Generation",
       description: "gpt-image-1 engine - generate stunning visuals from text prompts with the strongest AI model",
+    },
+    {
+      icon: Terminal,
+      title: "Builder Terminal",
+      description: "Built-in code execution terminal - run JavaScript, Python, and shell commands like a super builder",
     },
     {
       icon: Shield,

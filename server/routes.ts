@@ -8,6 +8,11 @@ import { chatStorage } from "./replit_integrations/chat/storage";
 import { generateImageBuffer } from "./replit_integrations/image/client";
 import multer from "multer";
 import { Buffer } from "node:buffer";
+import { spawn } from "child_process";
+import { writeFile, unlink } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import { randomUUID } from "crypto";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
@@ -199,6 +204,174 @@ Be thorough but structured in your analysis.`,
     } catch (error) {
       console.error("Error analyzing audio:", error);
       res.status(500).json({ error: "Failed to analyze audio file" });
+    }
+  });
+
+  const activeProcesses = new Map<string, ReturnType<typeof spawn>>();
+
+  app.post("/api/terminal/cancel/:processId", (req, res) => {
+    const proc = activeProcesses.get(req.params.processId);
+    if (proc) {
+      proc.kill("SIGTERM");
+      activeProcesses.delete(req.params.processId);
+      res.json({ cancelled: true });
+    } else {
+      res.json({ cancelled: false });
+    }
+  });
+
+  app.post("/api/terminal/execute", async (req, res) => {
+    try {
+      const { type, command, language } = req.body;
+
+      if (!command) {
+        return res.status(400).json({ error: "Command is required" });
+      }
+
+      const processId = randomUUID();
+
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+
+      const sendEvent = (data: any) => {
+        res.write(`data: ${JSON.stringify(data)}\n\n`);
+      };
+
+      sendEvent({ processId });
+
+      if (type === "ai") {
+        const response = await openai.chat.completions.create({
+          model: "gpt-5.2",
+          messages: [
+            {
+              role: "system",
+              content: `You are Cipher Jim, a builder AI assistant inside a terminal environment. Help with coding, debugging, system commands, and building projects. Give concise, practical answers with code examples when appropriate. You can suggest shell commands the user can run.`,
+            },
+            { role: "user", content: command },
+          ],
+          max_completion_tokens: 4096,
+        });
+        sendEvent({ ai: response.choices[0]?.message?.content || "No response" });
+        sendEvent({ exit: 0 });
+        res.end();
+        return;
+      }
+
+      if (type === "code") {
+        const tmpFile = join(tmpdir(), `mym-${randomUUID()}`);
+        let cmd: string;
+        let args: string[];
+
+        if (language === "python" || language === "py") {
+          const filePath = tmpFile + ".py";
+          await writeFile(filePath, command);
+          cmd = "python3";
+          args = [filePath];
+        } else if (language === "bash" || language === "shell") {
+          const filePath = tmpFile + ".sh";
+          await writeFile(filePath, command);
+          cmd = "bash";
+          args = [filePath];
+        } else {
+          const filePath = tmpFile + ".mjs";
+          await writeFile(filePath, command);
+          cmd = "node";
+          args = ["--experimental-vm-modules", filePath];
+        }
+
+        const proc = spawn(cmd, args, {
+          timeout: 30000,
+          env: { ...process.env, NODE_NO_WARNINGS: "1" },
+        });
+
+        activeProcesses.set(processId, proc);
+
+        proc.stdout.on("data", (data) => sendEvent({ stdout: data.toString() }));
+        proc.stderr.on("data", (data) => sendEvent({ stderr: data.toString() }));
+        proc.on("close", async (code) => {
+          activeProcesses.delete(processId);
+          sendEvent({ exit: code ?? 0 });
+          res.end();
+          try { await unlink(cmd === "python3" ? tmpFile + ".py" : cmd === "bash" ? tmpFile + ".sh" : tmpFile + ".mjs"); } catch {}
+        });
+        proc.on("error", (err) => {
+          activeProcesses.delete(processId);
+          sendEvent({ error: err.message });
+          res.end();
+        });
+
+        req.on("close", () => {
+          if (activeProcesses.has(processId)) {
+            proc.kill("SIGTERM");
+            activeProcesses.delete(processId);
+          }
+        });
+        return;
+      }
+
+      if (type === "shell") {
+        const blockedPatterns = [
+          /rm\s+(-rf?\s+)?\/(?!\w)/,
+          /mkfs/,
+          /dd\s+if=/,
+          /:(){ :|:& };:/,
+          />\s*\/dev\/sd/,
+          /curl.*\|.*sh/,
+          /wget.*\|.*sh/,
+          /shutdown/,
+          /reboot/,
+          /halt/,
+        ];
+
+        const isBlocked = blockedPatterns.some((p) => p.test(command));
+        if (isBlocked) {
+          sendEvent({ error: "This command is blocked for safety." });
+          sendEvent({ exit: 1 });
+          res.end();
+          return;
+        }
+
+        const proc = spawn("bash", ["-c", command], {
+          timeout: 30000,
+          env: { ...process.env },
+          cwd: process.cwd(),
+        });
+
+        activeProcesses.set(processId, proc);
+
+        proc.stdout.on("data", (data) => sendEvent({ stdout: data.toString() }));
+        proc.stderr.on("data", (data) => sendEvent({ stderr: data.toString() }));
+        proc.on("close", (code) => {
+          activeProcesses.delete(processId);
+          sendEvent({ exit: code ?? 0 });
+          res.end();
+        });
+        proc.on("error", (err) => {
+          activeProcesses.delete(processId);
+          sendEvent({ error: err.message });
+          res.end();
+        });
+
+        req.on("close", () => {
+          if (activeProcesses.has(processId)) {
+            proc.kill("SIGTERM");
+            activeProcesses.delete(processId);
+          }
+        });
+        return;
+      }
+
+      sendEvent({ error: `Unknown execution type: ${type}` });
+      res.end();
+    } catch (error: any) {
+      console.error("Terminal execution error:", error);
+      if (!res.headersSent) {
+        res.status(500).json({ error: error.message || "Execution failed" });
+      } else {
+        res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`);
+        res.end();
+      }
     }
   });
 

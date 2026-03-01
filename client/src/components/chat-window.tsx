@@ -15,6 +15,8 @@ import { TerminalPanel } from "@/components/terminal-panel";
 import { EnvironmetricsPanel } from "@/components/environmetrics-panel";
 import { MemoryPanel } from "@/components/memory-panel";
 import { FileManagerPanel } from "@/components/file-manager-panel";
+import { CommsPanel } from "@/components/comms-panel";
+import { AutomationsPanel } from "@/components/automations-panel";
 import type { Conversation, Message } from "@shared/schema";
 import {
   X,
@@ -39,6 +41,8 @@ import {
   Globe,
   Download,
   FolderOpen,
+  Radio,
+  CalendarClock,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -66,7 +70,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<MessageDisplay[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings" | "terminal" | "environmetrics" | "memory" | "files">("chat");
+  const [activePanel, setActivePanel] = useState<"chat" | "conversations" | "settings" | "terminal" | "environmetrics" | "memory" | "files" | "comms" | "automations">("chat");
   const [isMaximized, setIsMaximized] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -241,6 +245,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
             maxTokens: aiConfig.maxTokens,
             systemPrompt: aiConfig.systemPrompt,
             streamingEnabled: aiConfig.streamingEnabled,
+            crossConversationMemory: aiConfig.crossConversationMemory,
           },
         }),
       });
@@ -407,6 +412,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
             maxTokens: aiConfig.maxTokens,
             systemPrompt: aiConfig.systemPrompt,
             streamingEnabled: aiConfig.streamingEnabled,
+            crossConversationMemory: aiConfig.crossConversationMemory,
           },
         }),
       });
@@ -525,13 +531,13 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
 
   const windowClasses = isMaximized
     ? "fixed inset-0 z-[100] flex flex-col bg-background"
-    : "fixed bottom-4 right-4 z-[100] w-[460px] h-[700px] max-h-[85vh] flex flex-col rounded-md border border-border bg-background shadow-2xl";
+    : "fixed inset-0 z-[100] flex flex-col bg-background sm:inset-auto sm:bottom-4 sm:right-4 sm:w-[460px] sm:h-[700px] sm:max-h-[85vh] sm:rounded-md sm:border sm:border-border sm:shadow-2xl";
 
   return (
     <>
       <div className="fixed inset-0 z-[99] bg-black/20 backdrop-blur-sm" onClick={onClose} data-testid="chat-backdrop" />
       <div className={windowClasses} data-testid="chat-window">
-        <div className="flex items-center justify-between gap-1 px-4 py-3 border-b border-border bg-card/50">
+        <div className="flex items-center justify-between gap-1 px-3 py-2 sm:px-4 sm:py-3 border-b border-border bg-card/50">
           <div className="flex items-center gap-3">
             {activePanel !== "chat" && (
               <Button size="icon" variant="ghost" onClick={() => setActivePanel("chat")} data-testid="button-back-chat">
@@ -545,7 +551,7 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
               </div>
               <div>
                 <h3 className="text-sm font-semibold" data-testid="text-chat-title">
-                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : activePanel === "terminal" ? "Builder Terminal" : activePanel === "environmetrics" ? "Environmetrics" : activePanel === "memory" ? "Memory Bank" : activePanel === "files" ? "File Manager" : "MYM LOGIC AI"}
+                  {activePanel === "settings" ? "AI Environment" : activePanel === "conversations" ? "History" : activePanel === "terminal" ? "Builder Terminal" : activePanel === "environmetrics" ? "Environmetrics" : activePanel === "memory" ? "Memory Bank" : activePanel === "files" ? "File Manager" : activePanel === "comms" ? "Agent Comms" : activePanel === "automations" ? "Automations" : "MYM LOGIC AI"}
                 </h3>
                 <p className="text-[10px] text-muted-foreground">
                   {isStreaming ? (isSearching ? "Searching..." : "Processing...") : isRecording ? "Listening..." : isGeneratingImage ? "Generating..." : `${aiConfig.model}`}
@@ -580,6 +586,24 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
               title="File Manager"
             >
               <FolderOpen className={`w-4 h-4 ${activePanel === "files" ? "text-primary" : ""}`} />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => setActivePanel(activePanel === "comms" ? "chat" : "comms")}
+              data-testid="button-comms"
+              title="Agent Comms"
+            >
+              <Radio className={`w-4 h-4 ${activePanel === "comms" ? "text-primary" : ""}`} />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => setActivePanel(activePanel === "automations" ? "chat" : "automations")}
+              data-testid="button-automations"
+              title="Automations"
+            >
+              <CalendarClock className={`w-4 h-4 ${activePanel === "automations" ? "text-primary" : ""}`} />
             </Button>
             <Button
               size="icon"
@@ -666,6 +690,14 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
           ) : activePanel === "environmetrics" ? (
             <div className="flex-1">
               <EnvironmetricsPanel />
+            </div>
+          ) : activePanel === "comms" ? (
+            <div className="flex-1">
+              <CommsPanel />
+            </div>
+          ) : activePanel === "automations" ? (
+            <div className="flex-1">
+              <AutomationsPanel />
             </div>
           ) : activePanel === "terminal" ? (
             <div className="flex-1">
@@ -788,9 +820,9 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
                 </div>
               )}
 
-              <div className="p-3 border-t border-border">
-                <div className="flex items-end gap-2">
-                  <div className="flex gap-0.5">
+              <div className="p-2 sm:p-3 border-t border-border">
+                <div className="flex items-end gap-1 sm:gap-2">
+                  <div className="hidden sm:flex gap-0.5">
                     <Button
                       size="icon"
                       variant="ghost"
@@ -831,6 +863,53 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
                     >
                       <Globe className={`w-4 h-4 ${isSearching ? "animate-spin" : ""}`} />
                     </Button>
+                  </div>
+                  <div className="flex sm:hidden">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button size="icon" variant="ghost" data-testid="button-mobile-actions">
+                          <Plus className="w-4 h-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="min-w-[180px]">
+                        <DropdownMenuItem
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={isStreaming}
+                          className="min-h-[44px]"
+                          data-testid="button-mobile-upload-image"
+                        >
+                          <Image className="w-4 h-4 mr-2" />
+                          Upload Image
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => audioInputRef.current?.click()}
+                          disabled={isStreaming}
+                          className="min-h-[44px]"
+                          data-testid="button-mobile-upload-audio"
+                        >
+                          <Paperclip className="w-4 h-4 mr-2" />
+                          Upload Audio
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={handleImageGeneration}
+                          disabled={!input.trim() || isStreaming || !aiConfig.imageGenEnabled}
+                          className="min-h-[44px]"
+                          data-testid="button-mobile-generate-image"
+                        >
+                          <Wand2 className="w-4 h-4 mr-2" />
+                          Generate Image
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={handleWebSearch}
+                          disabled={!input.trim() || isStreaming}
+                          className="min-h-[44px]"
+                          data-testid="button-mobile-web-search"
+                        >
+                          <Globe className="w-4 h-4 mr-2" />
+                          Web Search
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                   <Textarea
                     ref={textareaRef}

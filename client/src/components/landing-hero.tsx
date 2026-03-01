@@ -68,52 +68,55 @@ export function LandingHero({ onOpenChat }: LandingHeroProps) {
 
   return (
     <div className="relative min-h-screen flex flex-col">
-      <header className="sticky top-0 z-[999] flex items-center justify-between gap-1 px-6 py-4 bg-background/80 backdrop-blur-xl border-b border-border/50">
-        <div className="flex items-center gap-3">
+      <header className="sticky top-0 z-[999] flex items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-4 bg-background/80 backdrop-blur-xl border-b border-border/50">
+        <div className="flex items-center gap-2 sm:gap-3">
           <div className="relative">
-            <Brain className="w-8 h-8 text-primary" />
-            <div className="absolute -top-1 -right-1 w-3 h-3 bg-emerald-500 rounded-full animate-pulse" />
+            <Brain className="w-7 h-7 sm:w-8 sm:h-8 text-primary" />
+            <div className="absolute -top-1 -right-1 w-2.5 h-2.5 sm:w-3 sm:h-3 bg-emerald-500 rounded-full animate-pulse" />
           </div>
           <div>
-            <h1 className="text-lg font-bold tracking-tight" data-testid="text-brand-name">MYM LOGIC</h1>
-            <p className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground font-medium">Mission Control</p>
+            <h1 className="text-base sm:text-lg font-bold tracking-tight" data-testid="text-brand-name">MYM LOGIC</h1>
+            <p className="text-[9px] sm:text-[10px] uppercase tracking-[0.2em] text-muted-foreground font-medium">MYM LOGIC LLC</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 mr-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="hidden sm:flex items-center gap-2 mr-2">
             <div className="w-2 h-2 bg-emerald-500 rounded-full" />
             <span className="text-xs text-muted-foreground" data-testid="text-system-status">
               {dashboard?.system.status === "online" ? "All Systems Online" : "Connecting..."}
             </span>
           </div>
+          <div className="flex sm:hidden items-center mr-1">
+            <div className="w-2 h-2 bg-emerald-500 rounded-full" />
+          </div>
           <Button size="icon" variant="ghost" onClick={toggleTheme} data-testid="button-theme-toggle">
             {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </Button>
-          <Button onClick={onOpenChat} data-testid="button-open-chat-header">
-            <MessageSquare className="w-4 h-4 mr-2" />
-            Launch AI
+          <Button onClick={onOpenChat} size="sm" data-testid="button-open-chat-header">
+            <MessageSquare className="w-4 h-4 sm:mr-2" />
+            <span className="hidden sm:inline">Launch AI</span>
           </Button>
         </div>
       </header>
 
-      <main className="flex-1 px-6 py-8">
-        <div className="max-w-6xl mx-auto space-y-6">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <main className="flex-1 px-3 py-4 sm:px-6 sm:py-8">
+        <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
             <div>
-              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight" data-testid="text-hero-title">
+              <h2 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight" data-testid="text-hero-title">
                 Strategic Information <span className="text-primary">Analytic Engine</span>
               </h2>
-              <p className="text-sm text-muted-foreground mt-1" data-testid="text-hero-subtitle">
+              <p className="text-xs sm:text-sm text-muted-foreground mt-1" data-testid="text-hero-subtitle">
                 See everything. Hear everything. Understand everything.
               </p>
             </div>
-            <Button size="lg" onClick={onOpenChat} data-testid="button-open-chat-hero">
+            <Button size="lg" onClick={onOpenChat} className="w-full sm:w-auto" data-testid="button-open-chat-hero">
               <Zap className="w-5 h-5 mr-2" />
               Start Analysis
             </Button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <Card className="p-4" data-testid="card-stat-conversations">
               <div className="flex items-center justify-between gap-1 mb-2">
                 <span className="text-xs text-muted-foreground font-medium">Conversations</span>
@@ -183,7 +186,7 @@ export function LandingHero({ onOpenChat }: LandingHeroProps) {
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4">
             <Card className="p-4 lg:col-span-2" data-testid="card-recent-conversations">
               <div className="flex items-center justify-between gap-1 mb-4">
                 <div className="flex items-center gap-2">
@@ -267,11 +270,11 @@ export function LandingHero({ onOpenChat }: LandingHeroProps) {
               <Zap className="w-4 h-4 text-primary" />
               <h3 className="text-sm font-semibold">Quick Actions</h3>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
               {quickActions.map((action) => (
                 <button
                   key={action.label}
-                  className="flex flex-col items-center gap-2 p-4 rounded-md border border-border hover-elevate active-elevate-2"
+                  className="flex flex-col items-center gap-2 p-3 sm:p-4 min-h-[64px] rounded-md border border-border hover-elevate active-elevate-2"
                   onClick={action.action}
                   data-testid={`button-quick-${action.label.toLowerCase().replace(/\s/g, "-")}`}
                 >
@@ -282,7 +285,7 @@ export function LandingHero({ onOpenChat }: LandingHeroProps) {
             </div>
           </Card>
 
-          <div className="flex items-center justify-center gap-6 pb-4 text-sm text-muted-foreground flex-wrap">
+          <div className="flex items-center justify-center gap-3 sm:gap-6 pb-4 text-xs sm:text-sm text-muted-foreground flex-wrap">
             <div className="flex items-center gap-2">
               <Shield className="w-4 h-4" />
               <span>Private & Secure</span>

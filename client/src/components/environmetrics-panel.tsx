@@ -174,7 +174,7 @@ export function EnvironmetricsPanel() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2">
                 <div className="p-2.5 rounded-md bg-[#161b22] border border-[#21262d]">
                   <div className="flex items-center gap-1.5 mb-1">
                     <Cpu className="w-3 h-3 text-blue-400" />

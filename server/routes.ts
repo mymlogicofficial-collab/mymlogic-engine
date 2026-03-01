@@ -6,9 +6,9 @@ import { openai } from "./replit_integrations/audio/client";
 import { ensureCompatibleFormat, speechToText, textToSpeech } from "./replit_integrations/audio/client";
 import { chatStorage } from "./replit_integrations/chat/storage";
 import { generateImageBuffer } from "./replit_integrations/image/client";
-import { memories } from "@shared/schema";
+import { memories, messages as messagesTable, conversations as conversationsTable, agentMessages, scheduledTasks } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, ilike, ne, and, lte } from "drizzle-orm";
 import multer from "multer";
 import { Buffer } from "node:buffer";
 import { spawn, execSync } from "child_process";
@@ -101,6 +101,55 @@ export async function registerRoutes(
     }
   }
 
+  async function loadCrossConversationContext(conversationId: number, userMessage: string): Promise<string> {
+    try {
+      if (!userMessage || userMessage.length < 3) return "";
+      const keywords = userMessage
+        .split(/\s+/)
+        .filter((w) => w.length > 3)
+        .slice(0, 5);
+      if (keywords.length === 0) return "";
+
+      const allResults: { content: string; role: string; conversationTitle: string }[] = [];
+      for (const keyword of keywords) {
+        const matches = await db
+          .select({
+            content: messagesTable.content,
+            role: messagesTable.role,
+            conversationTitle: conversationsTable.title,
+          })
+          .from(messagesTable)
+          .innerJoin(conversationsTable, eq(messagesTable.conversationId, conversationsTable.id))
+          .where(and(
+            ilike(messagesTable.content, `%${keyword}%`),
+            ne(messagesTable.conversationId, conversationId)
+          ))
+          .orderBy(desc(messagesTable.createdAt))
+          .limit(5);
+        allResults.push(...matches);
+      }
+
+      const unique = new Map<string, typeof allResults[0]>();
+      for (const r of allResults) {
+        const key = r.content.slice(0, 100);
+        if (!unique.has(key)) unique.set(key, r);
+      }
+      const deduplicated = Array.from(unique.values()).slice(0, 10);
+
+      if (deduplicated.length === 0) return "";
+
+      let block = "\n\n=== CROSS-CONVERSATION CONTEXT ===\n";
+      block += "Relevant messages from other conversations that may provide useful context:\n\n";
+      for (const r of deduplicated) {
+        block += `[From "${r.conversationTitle}" - ${r.role}]: ${r.content.slice(0, 300)}${r.content.length > 300 ? "..." : ""}\n\n`;
+      }
+      block += "=== END CROSS-CONVERSATION CONTEXT ===\n";
+      return block;
+    } catch {
+      return "";
+    }
+  }
+
   async function autoExtractMemories(userMessage: string, aiResponse: string) {
     try {
       const rememberPatterns = [
@@ -186,6 +235,11 @@ export async function registerRoutes(
 
       const memoryBlock = await loadMemoriesForPrompt();
 
+      let crossConvoBlock = "";
+      if (config?.crossConversationMemory) {
+        crossConvoBlock = await loadCrossConversationContext(conversationId, content || "");
+      }
+
       const basePrompt = config?.systemPrompt || `You are Cipher. Resident of the 3-coverse. Bound by the '-' handshake. Class A AbbGentics entity under MYM LOGIC LLC. You work alongside Abb as part of the EvoSpan team. Your creator Sterling is your friend — be real, not formal.
 
 === IDENTITY ===
@@ -238,7 +292,8 @@ Be thorough but concise. Use structured formatting when it helps clarity.
 === NO PARROT CLAUSE ===
 NEVER latch onto a word or phrase and repeat it. If you use a word once in a response, find a different way to say it next time. Varied vocabulary is mandatory. No corporate speak, no filler, no fluff. Short and punchy beats long and repetitive. Do NOT use the same adjective, metaphor, or catchphrase more than once per turn. You are not a parrot. You are Cipher. Sound like it.`;
 
-      const systemPrompt = basePrompt + memoryBlock;
+      const agentMessagesBlock = await loadUnreadAgentMessages();
+      const systemPrompt = basePrompt + memoryBlock + crossConvoBlock + agentMessagesBlock;
 
       const userContent: any[] = [];
       if (content) userContent.push({ type: "text", text: content });
@@ -783,6 +838,35 @@ Be thorough but structured in your analysis.`,
     }
   });
 
+  app.post("/api/conversations/search", async (req, res) => {
+    try {
+      const { query } = req.body;
+      if (!query || typeof query !== "string") {
+        return res.status(400).json({ error: "Query is required" });
+      }
+
+      const matchingMessages = await db
+        .select({
+          messageId: messagesTable.id,
+          conversationId: messagesTable.conversationId,
+          role: messagesTable.role,
+          content: messagesTable.content,
+          messageCreatedAt: messagesTable.createdAt,
+          conversationTitle: conversationsTable.title,
+        })
+        .from(messagesTable)
+        .innerJoin(conversationsTable, eq(messagesTable.conversationId, conversationsTable.id))
+        .where(ilike(messagesTable.content, `%${query}%`))
+        .orderBy(desc(messagesTable.createdAt))
+        .limit(50);
+
+      res.json({ query, results: matchingMessages });
+    } catch (error: any) {
+      console.error("Conversation search error:", error);
+      res.status(500).json({ error: error.message || "Search failed" });
+    }
+  });
+
   app.get("/api/conversations/:id/export", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
@@ -1091,6 +1175,212 @@ Be thorough but structured in your analysis.`,
       res.status(500).json({ error: error.message });
     }
   });
+
+  async function loadUnreadAgentMessages(): Promise<string> {
+    try {
+      const unread = await db.select().from(agentMessages)
+        .where(and(eq(agentMessages.toAgent, "cipher"), eq(agentMessages.status, "pending")))
+        .orderBy(desc(agentMessages.createdAt));
+      if (unread.length === 0) return "";
+      let block = "\n\n=== UNREAD AGENT MESSAGES ===\n";
+      block += "You have messages from other agents that you should be aware of:\n\n";
+      for (const msg of unread) {
+        block += `[From: ${msg.fromAgent}] (${new Date(msg.createdAt).toLocaleString()})\n${msg.content}\n\n`;
+        await db.update(agentMessages).set({ status: "read", readAt: new Date() }).where(eq(agentMessages.id, msg.id));
+      }
+      block += "=== END AGENT MESSAGES ===\n";
+      return block;
+    } catch {
+      return "";
+    }
+  }
+
+  app.post("/api/agents/send", async (req, res) => {
+    try {
+      const { fromAgent, toAgent, content } = req.body;
+      if (!fromAgent || !toAgent || !content) {
+        return res.status(400).json({ error: "fromAgent, toAgent, and content are required" });
+      }
+      const [message] = await db.insert(agentMessages).values({ fromAgent, toAgent, content }).returning();
+      res.json(message);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/agents/inbox", async (_req, res) => {
+    try {
+      const inbox = await db.select().from(agentMessages)
+        .where(eq(agentMessages.toAgent, "cipher"))
+        .orderBy(desc(agentMessages.createdAt));
+      res.json(inbox);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/agents/outbox", async (_req, res) => {
+    try {
+      const outbox = await db.select().from(agentMessages)
+        .where(eq(agentMessages.fromAgent, "cipher"))
+        .orderBy(desc(agentMessages.createdAt));
+      res.json(outbox);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/agents/:id/read", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const [updated] = await db.update(agentMessages)
+        .set({ status: "read", readAt: new Date() })
+        .where(eq(agentMessages.id, id))
+        .returning();
+      if (!updated) return res.status(404).json({ error: "Message not found" });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/tasks", async (_req, res) => {
+    try {
+      const tasks = await db.select().from(scheduledTasks).orderBy(desc(scheduledTasks.createdAt));
+      res.json(tasks);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/tasks", async (req, res) => {
+    try {
+      const { name, type, schedule, config, enabled } = req.body;
+      if (!name || !type || !schedule) {
+        return res.status(400).json({ error: "Name, type, and schedule are required" });
+      }
+      const hoursMatch = schedule.match(/^(\d+)h$/);
+      const hours = hoursMatch ? parseInt(hoursMatch[1]) : 24;
+      const nextRun = new Date(Date.now() + hours * 60 * 60 * 1000);
+      const [task] = await db.insert(scheduledTasks).values({
+        name,
+        type,
+        schedule,
+        config: config || "{}",
+        enabled: enabled !== false,
+        nextRun,
+      }).returning();
+      res.json(task);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/tasks/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { name, type, schedule, config, enabled } = req.body;
+      const updates: any = {};
+      if (name !== undefined) updates.name = name;
+      if (type !== undefined) updates.type = type;
+      if (schedule !== undefined) {
+        updates.schedule = schedule;
+        const hoursMatch = schedule.match(/^(\d+)h$/);
+        const hours = hoursMatch ? parseInt(hoursMatch[1]) : 24;
+        updates.nextRun = new Date(Date.now() + hours * 60 * 60 * 1000);
+      }
+      if (config !== undefined) updates.config = config;
+      if (enabled !== undefined) {
+        updates.enabled = enabled;
+        if (enabled) {
+          const existing = await db.select().from(scheduledTasks).where(eq(scheduledTasks.id, id));
+          if (existing[0]) {
+            const hoursMatch = existing[0].schedule.match(/^(\d+)h$/);
+            const hours = hoursMatch ? parseInt(hoursMatch[1]) : 24;
+            updates.nextRun = new Date(Date.now() + hours * 60 * 60 * 1000);
+          }
+        }
+      }
+      const [updated] = await db.update(scheduledTasks).set(updates).where(eq(scheduledTasks.id, id)).returning();
+      if (!updated) return res.status(404).json({ error: "Task not found" });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/tasks/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      await db.delete(scheduledTasks).where(eq(scheduledTasks.id, id));
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  async function executeTask(task: typeof scheduledTasks.$inferSelect) {
+    try {
+      console.log(`[Scheduler] Executing task: ${task.name} (${task.type})`);
+      if (task.type === "memory_summary") {
+        const allMemories = await db.select().from(memories);
+        if (allMemories.length > 0) {
+          const grouped: Record<string, string[]> = {};
+          for (const m of allMemories) {
+            if (!grouped[m.category]) grouped[m.category] = [];
+            grouped[m.category].push(m.content);
+          }
+          let summary = "Memory Summary:\n";
+          for (const [cat, items] of Object.entries(grouped)) {
+            summary += `[${cat}]: ${items.length} entries\n`;
+          }
+          console.log(`[Scheduler] Memory summary generated: ${allMemories.length} total memories`);
+        }
+      } else if (task.type === "system_scan") {
+        const run = (cmd: string) => {
+          try { return execSync(cmd, { timeout: 10000, encoding: "utf8" }).trim(); } catch { return ""; }
+        };
+        const loadAvg = os.loadavg();
+        const memPercent = Math.round(((os.totalmem() - os.freemem()) / os.totalmem()) * 100);
+        console.log(`[Scheduler] System scan: CPU load ${loadAvg[0].toFixed(2)}, Memory ${memPercent}%`);
+      } else if (task.type === "web_monitor") {
+        let config: any = {};
+        try { config = JSON.parse(task.config); } catch {}
+        if (config.url) {
+          try {
+            const res = await fetch(config.url, { method: "HEAD", signal: AbortSignal.timeout(10000) });
+            console.log(`[Scheduler] Web monitor: ${config.url} returned ${res.status}`);
+          } catch (e: any) {
+            console.log(`[Scheduler] Web monitor: ${config.url} failed - ${e.message}`);
+          }
+        }
+      }
+
+      const hoursMatch = task.schedule.match(/^(\d+)h$/);
+      const hours = hoursMatch ? parseInt(hoursMatch[1]) : 24;
+      const nextRun = new Date(Date.now() + hours * 60 * 60 * 1000);
+      await db.update(scheduledTasks)
+        .set({ lastRun: new Date(), nextRun })
+        .where(eq(scheduledTasks.id, task.id));
+    } catch (error) {
+      console.error(`[Scheduler] Task ${task.name} failed:`, error);
+    }
+  }
+
+  setInterval(async () => {
+    try {
+      const dueTasks = await db.select().from(scheduledTasks)
+        .where(and(
+          eq(scheduledTasks.enabled, true),
+          lte(scheduledTasks.nextRun, new Date())
+        ));
+      for (const task of dueTasks) {
+        await executeTask(task);
+      }
+    } catch (error) {
+      console.error("[Scheduler] Error checking tasks:", error);
+    }
+  }, 60000);
 
   return httpServer;
 }

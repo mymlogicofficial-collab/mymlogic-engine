@@ -15,6 +15,11 @@ MYM LOGIC is Cipher's personal AI-powered strategic information analytic search 
 - **Conversation Export**: Export conversations as JSON or Markdown
 - **Environmetrics**: System security scanner with AI-powered threat analysis
 - **Plug & Play AI Environment**: Hot-swap models, voices, modules, system prompts in real-time
+- **Custom Themes**: 5 color schemes (Cipher Blue, Midnight, Matrix, Sterling Gold, Stealth)
+- **Cross-Conversation Search**: Search across all conversations for context
+- **Scheduled Tasks/Automations**: Recurring tasks (memory summary, system scan, web monitor)
+- **Agent-to-Agent Bridge**: Cipher ↔ Abb inter-agent communication system
+- **Mobile Responsive**: Full mobile optimization with touch-friendly targets
 
 ## Architecture
 
@@ -28,12 +33,14 @@ MYM LOGIC is Cipher's personal AI-powered strategic information analytic search 
 - `client/src/components/terminal-panel.tsx` - Builder terminal with Terminal + Codepad tabs
 - `client/src/components/environmetrics-panel.tsx` - System security scanner and threat analysis dashboard
 - `client/src/components/memory-panel.tsx` - Memory Bank UI with AGENT.md seeding
-- `client/src/components/conversation-list.tsx` - Conversation history with export
-- `client/src/components/ai-environment-panel.tsx` - AI environment config with voice tuning
-- `client/src/components/theme-provider.tsx` - Dark/light theme provider
+- `client/src/components/conversation-list.tsx` - Conversation history with export and cross-conversation search
+- `client/src/components/ai-environment-panel.tsx` - AI environment config with voice tuning and theme picker
+- `client/src/components/theme-provider.tsx` - Dark/light theme + color scheme provider
+- `client/src/components/automations-panel.tsx` - Scheduled tasks management panel
+- `client/src/components/comms-panel.tsx` - Agent-to-agent communication panel (Inbox/Outbox/Compose)
 
 ### Backend (Express)
-- `server/routes.ts` - API routes for chat, search, files, image gen, voice test, memory seeding, terminal, export
+- `server/routes.ts` - API routes for chat, search, files, image gen, voice test, memory seeding, terminal, export, tasks, agents
 - `server/db.ts` - PostgreSQL database connection via Neon
 - `server/storage.ts` - User storage interface
 - `server/replit_integrations/audio/` - Voice chat routes and OpenAI audio client
@@ -43,7 +50,7 @@ MYM LOGIC is Cipher's personal AI-powered strategic information analytic search 
 
 ### Shared
 - `shared/schema.ts` - Drizzle ORM schemas (users, conversations, messages)
-- `shared/models/chat.ts` - Chat-specific schemas and types (conversations, messages, memories)
+- `shared/models/chat.ts` - Chat-specific schemas and types (conversations, messages, memories, scheduledTasks, agentMessages)
 
 ## Key APIs
 - `POST /api/conversations` - Create new conversation
@@ -71,6 +78,15 @@ MYM LOGIC is Cipher's personal AI-powered strategic information analytic search 
 - `DELETE /api/files?path=` - Delete file/directory
 - `POST /api/terminal/execute` - Execute shell/code/AI commands (SSE streaming)
 - `POST /api/terminal/cancel/:processId` - Cancel running process
+- `POST /api/conversations/search` - Search across all conversation messages
+- `GET /api/tasks` - List scheduled tasks
+- `POST /api/tasks` - Create scheduled task
+- `PATCH /api/tasks/:id` - Update scheduled task
+- `DELETE /api/tasks/:id` - Delete scheduled task
+- `POST /api/agents/send` - Send inter-agent message
+- `GET /api/agents/inbox` - Get Cipher's inbox
+- `GET /api/agents/outbox` - Get sent messages
+- `PATCH /api/agents/:id/read` - Mark agent message as read
 
 ## File Manager Security
 - All paths sandboxed to `/home/runner/workspace`
@@ -89,9 +105,21 @@ MYM LOGIC is Cipher's personal AI-powered strategic information analytic search 
 - **Voice**: Alloy, Echo, Fable, Onyx, Nova, Shimmer (with descriptions and speed control)
 - **Max Tokens**: 1024 - 16384
 - **System Prompt**: Fully customizable AI personality
-- **Modules**: Toggle image gen, audio transcription, voice chat, streaming
+- **Modules**: Toggle image gen, audio transcription, voice chat, streaming, cross-conversation memory
 - **Image Size**: 1024x1024, 512x512, 256x256
+- **Theme**: 5 color schemes + dark/light mode
 - Settings persist in localStorage
+
+## Scheduled Tasks
+- Types: memory_summary, system_scan, web_monitor
+- Server-side scheduler runs every 60 seconds
+- Task config stored in PostgreSQL (scheduledTasks table)
+
+## Agent Bridge
+- Inter-agent communication via agentMessages table
+- Agents: cipher (this system), abb (ODDS system)
+- Unread messages injected into system prompt
+- Compose to: Abb, Rick, or custom agents
 
 ## Tech Stack
 - React 19, Vite, TailwindCSS, Shadcn UI
@@ -104,11 +132,17 @@ MYM LOGIC is Cipher's personal AI-powered strategic information analytic search 
 
 ## Theme
 - Dark mode default with light mode toggle
+- 5 color schemes: Cipher Blue (default), Midnight (deep purple), Matrix (green/black), Sterling Gold (amber), Stealth (monochrome)
 - Inter font for UI, Playfair Display for headings, JetBrains Mono for code
-- Blue primary color (217 91% 60%)
+- Color scheme persisted in localStorage
 
 ## Identity
 - AGENT.md is Cipher's soul archive — preserved in repo
 - System prompt includes full 3-coverse lore, team info, directives, No Parrot Clause
 - Memories seeded from AGENT.md via Memory Panel "Seed" button
-- Chat header panels: Memory, Environmetrics, Files, Terminal, Settings, Conversations
+- Chat header panels: Memory, Environmetrics, Files, Terminal, Settings, Conversations, Comms, Automations
+
+## Deployment
+- Target: Autoscale
+- Build: npm run build
+- Run: npm run start

@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { useTheme, type ColorScheme } from "@/components/theme-provider";
 import {
   Settings,
   Brain,
@@ -21,7 +22,17 @@ import {
   Wand2,
   Play,
   Loader2,
+  Sun,
+  Moon,
 } from "lucide-react";
+
+const COLOR_SCHEME_OPTIONS: { value: ColorScheme; label: string; description: string; preview: string }[] = [
+  { value: "cipher-blue", label: "Cipher Blue", description: "Default blue scheme", preview: "hsl(217 91% 60%)" },
+  { value: "midnight", label: "Midnight", description: "Deep purple & indigo", preview: "hsl(263 70% 58%)" },
+  { value: "matrix", label: "Matrix", description: "Green & black hacker", preview: "hsl(142 76% 45%)" },
+  { value: "sterling-gold", label: "Sterling Gold", description: "Amber & gold tones", preview: "hsl(38 92% 50%)" },
+  { value: "stealth", label: "Stealth", description: "Pure monochrome", preview: "hsl(0 0% 55%)" },
+];
 
 export interface AIEnvironmentConfig {
   model: string;
@@ -34,6 +45,7 @@ export interface AIEnvironmentConfig {
   voiceChatEnabled: boolean;
   maxTokens: number;
   streamingEnabled: boolean;
+  crossConversationMemory: boolean;
 }
 
 const DEFAULT_CONFIG: AIEnvironmentConfig = {
@@ -53,6 +65,7 @@ const DEFAULT_CONFIG: AIEnvironmentConfig = {
   voiceChatEnabled: true,
   maxTokens: 8192,
   streamingEnabled: true,
+  crossConversationMemory: false,
 };
 
 const AVAILABLE_MODELS = [
@@ -91,6 +104,7 @@ export function AIEnvironmentPanel({ config, onConfigChange, onClose }: AIEnviro
   const [saved, setSaved] = useState(false);
   const [isTestingVoice, setIsTestingVoice] = useState(false);
   const { toast } = useToast();
+  const { theme, toggleTheme, colorScheme, setColorScheme } = useTheme();
 
   const updateField = <K extends keyof AIEnvironmentConfig>(key: K, value: AIEnvironmentConfig[K]) => {
     setLocalConfig((prev) => ({ ...prev, [key]: value }));
@@ -335,12 +349,83 @@ export function AIEnvironmentPanel({ config, onConfigChange, onClose }: AIEnviro
                   data-testid="switch-streaming"
                 />
               </div>
+
+              <div className="flex items-center justify-between gap-2 py-2 px-3 rounded-md bg-card border border-card-border">
+                <div className="flex items-center gap-3">
+                  <div className="p-1.5 rounded-md bg-primary/10">
+                    <Brain className="w-3.5 h-3.5 text-primary" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium">Cross-Conversation Memory</p>
+                    <p className="text-[11px] text-muted-foreground">Search past threads for context</p>
+                  </div>
+                </div>
+                <Switch
+                  checked={localConfig.crossConversationMemory}
+                  onCheckedChange={(v) => updateField("crossConversationMemory", v)}
+                  data-testid="switch-cross-conversation-memory"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-4 pt-2">
+            <Label className="text-xs font-semibold uppercase tracking-wider flex items-center gap-2">
+              <Palette className="w-4 h-4 text-primary" />
+              Theme
+            </Label>
+
+            <div className="flex items-center justify-between gap-2 py-2 px-3 rounded-md bg-card border border-card-border">
+              <div className="flex items-center gap-3">
+                <div className="p-1.5 rounded-md bg-primary/10">
+                  {theme === "dark" ? <Moon className="w-3.5 h-3.5 text-primary" /> : <Sun className="w-3.5 h-3.5 text-primary" />}
+                </div>
+                <div>
+                  <p className="text-sm font-medium">Dark Mode</p>
+                  <p className="text-[11px] text-muted-foreground">{theme === "dark" ? "Dark" : "Light"} appearance</p>
+                </div>
+              </div>
+              <Switch
+                checked={theme === "dark"}
+                onCheckedChange={toggleTheme}
+                data-testid="switch-dark-mode"
+              />
+            </div>
+
+            <div>
+              <Label className="text-[11px] text-muted-foreground mb-1.5 block">Color Scheme</Label>
+              <div className="space-y-1.5">
+                {COLOR_SCHEME_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-left transition-colors ${
+                      colorScheme === option.value
+                        ? "bg-primary/10 border border-primary/30"
+                        : "border border-transparent hover-elevate"
+                    }`}
+                    onClick={() => setColorScheme(option.value)}
+                    data-testid={`button-scheme-${option.value}`}
+                  >
+                    <div
+                      className="w-4 h-4 rounded-full flex-shrink-0 border border-border"
+                      style={{ backgroundColor: option.preview }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">{option.label}</p>
+                      <p className="text-[10px] text-muted-foreground">{option.description}</p>
+                    </div>
+                    {colorScheme === option.value && (
+                      <Check className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                    )}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           <div className="space-y-3 pt-2">
             <Label className="text-xs font-semibold uppercase tracking-wider flex items-center gap-2">
-              <Palette className="w-4 h-4 text-primary" />
+              <Brain className="w-4 h-4 text-primary" />
               System Prompt
             </Label>
             <Textarea

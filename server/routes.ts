@@ -311,27 +311,6 @@ Be thorough but structured in your analysis.`,
       }
 
       if (type === "shell") {
-        const blockedPatterns = [
-          /rm\s+(-rf?\s+)?\/(?!\w)/,
-          /mkfs/,
-          /dd\s+if=/,
-          /:(){ :|:& };:/,
-          />\s*\/dev\/sd/,
-          /curl.*\|.*sh/,
-          /wget.*\|.*sh/,
-          /shutdown/,
-          /reboot/,
-          /halt/,
-        ];
-
-        const isBlocked = blockedPatterns.some((p) => p.test(command));
-        if (isBlocked) {
-          sendEvent({ error: "This command is blocked for safety." });
-          sendEvent({ exit: 1 });
-          res.end();
-          return;
-        }
-
         const proc = spawn("bash", ["-c", command], {
           timeout: 30000,
           env: { ...process.env },

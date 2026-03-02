@@ -891,7 +891,27 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
                       <Globe className={`w-4 h-4 ${isSearching ? "animate-spin" : ""}`} />
                     </Button>
                   </div>
-                  <div className="flex sm:hidden">
+                  <div className="flex sm:hidden gap-0.5">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isStreaming}
+                      data-testid="button-mobile-upload-image"
+                      title="Upload image"
+                    >
+                      <Image className="w-4 h-4" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => audioInputRef.current?.click()}
+                      disabled={isStreaming}
+                      data-testid="button-mobile-upload-audio"
+                      title="Upload audio"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                    </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button size="icon" variant="ghost" data-testid="button-mobile-actions">
@@ -899,24 +919,6 @@ export function ChatWindow({ isOpen, onClose, conversationId, onConversationChan
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start" className="min-w-[180px]">
-                        <DropdownMenuItem
-                          onClick={() => fileInputRef.current?.click()}
-                          disabled={isStreaming}
-                          className="min-h-[44px]"
-                          data-testid="button-mobile-upload-image"
-                        >
-                          <Image className="w-4 h-4 mr-2" />
-                          Upload Image
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => audioInputRef.current?.click()}
-                          disabled={isStreaming}
-                          className="min-h-[44px]"
-                          data-testid="button-mobile-upload-audio"
-                        >
-                          <Paperclip className="w-4 h-4 mr-2" />
-                          Upload Audio
-                        </DropdownMenuItem>
                         <DropdownMenuItem
                           onClick={handleImageGeneration}
                           disabled={!input.trim() || isStreaming || !aiConfig.imageGenEnabled}

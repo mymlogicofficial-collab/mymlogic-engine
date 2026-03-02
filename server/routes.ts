@@ -634,7 +634,11 @@ Don't repeat yourself. Vary your vocabulary. No corporate speak, no filler phras
       const systemPrompt = basePrompt + memoryBlock + crossConvoBlock + agentMessagesBlock;
 
       const userContent: any[] = [];
-      if (content) userContent.push({ type: "text", text: content });
+      if (content) {
+        userContent.push({ type: "text", text: content });
+      } else if (imageData) {
+        userContent.push({ type: "text", text: "Please analyze this image in detail." });
+      }
       if (imageData) {
         userContent.push({
           type: "image_url",

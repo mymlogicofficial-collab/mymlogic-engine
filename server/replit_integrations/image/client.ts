@@ -19,7 +19,8 @@ export async function generateImageBuffer(
     model: "gpt-image-1",
     prompt,
     size,
-  });
+    response_format: "b64_json",
+  } as any);
   const base64 = response.data[0]?.b64_json ?? "";
   return Buffer.from(base64, "base64");
 }
